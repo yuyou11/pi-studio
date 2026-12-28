@@ -853,7 +853,7 @@ function Detail({ detail, onSettings }: { detail: KnowledgeBaseDetail; onSetting
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="pane-enter flex min-h-0 flex-1 flex-col">
       <div className="mx-auto flex min-h-0 w-full max-w-5xl flex-1 flex-col px-6 py-6">
         <div className="flex items-start gap-3">
           <BackButton onClick={closeKnowledgeDetail} className="mb-0">
@@ -973,7 +973,7 @@ export function KnowledgePage() {
 
   return (
     <>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="pane-enter min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-3xl px-6 py-8">
           <BackButton onClick={closeKnowledge}>{t('kb.back')}</BackButton>
           <div className="flex items-start justify-between gap-4">

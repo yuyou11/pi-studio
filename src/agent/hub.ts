@@ -30,6 +30,7 @@ import {
 } from '@earendil-works/pi-coding-agent';
 import { getSupportedThinkingLevels } from '@earendil-works/pi-ai';
 import { buildMessage, decodeUserContent } from '@shared/attachments';
+import { isEscapedLeadingSlash, unescapeLeadingSlash } from '@shared/leading-slash';
 import { todoMessage } from '@shared/todo-message';
 import type { MinutesRecording } from '@shared/minutes';
 import { desktopCodemode } from './desktop-codemode';
@@ -189,8 +190,8 @@ import {
   type TranscriptLine,
 } from './session-transcript';
 export { isPlainUserMessage, readSessionHeader, readTranscript, searchTranscript, type TranscriptLine };
-import { compactedMessages, dropContextAbove, omittedMessages } from './session-compaction';
-export { compactedMessages, dropContextAbove, omittedMessages };
+import { compactedMessages, displayProjection, dropContextAbove, omittedMessages } from './session-compaction';
+export { compactedMessages, displayProjection, dropContextAbove, omittedMessages };
 import {
   fileOutput,
   restoreSnapshot,
@@ -2049,7 +2050,9 @@ export class SessionHub {
     const markers = new Map<number, AgentMessage[]>();
     let assistantCallId: string | undefined;
     let rawCount = 0;
-    const projection = session.sessionManager.buildSessionProjection();
+    // The transcript shows the full conversation, including history an idle rebuild left out of
+    // the model's context. Only the model projection drops those messages.
+    const { projection, omitted } = displayProjection(session.sessionManager);
     for (const projected of projection.entries) {
       const entry = projected.sourceEntry;
       // Todo entries are written while tools run, after their assistant message and before tool results.
@@ -2069,6 +2072,9 @@ export class SessionHub {
         }
         if (entry.message.role === 'user') {
           assistantCallId = undefined;
+          // Messages the idle rebuild removed keep no entry id: history actions only apply to
+          // entries still in the active context.
+          if (omitted.has(entry.id)) continue;
           for (const message of projected.messages) {
             if (message.role !== 'user') continue;
             const list = ids.get(message.timestamp) ?? [];
@@ -2279,14 +2285,16 @@ export class SessionHub {
     if (live.historyBusy) throw new Error(tr('ag.historyBusy'));
     const generation = live.generation;
     const normalized = await validatePromptPayload(payload);
+    // A leading "//" escapes one slash, like "\" in a string literal: it is a path, never a command.
+    const escaped = isEscapedLeadingSlash(normalized.text);
     // Goal controls must execute immediately, not be expanded as a template or queued as conversation text.
-    const goal = /^\/goal(?:\s+([\s\S]*))?$/.exec(normalized.text.trim());
+    const goal = escaped ? null : /^\/goal(?:\s+([\s\S]*))?$/.exec(normalized.text.trim());
     if (goal && normalized.attachments.length) throw new Error(tr('act.slashNoAttach'));
-    const built = buildMessage(normalized);
+    const built = buildMessage(escaped ? { ...normalized, text: unescapeLeadingSlash(normalized.text) } : normalized);
     const { images } = built;
     const raw = goal ? `/goal ${goal[1] ?? ''}`.trimEnd() : built.message;
-    const slash = raw.startsWith('/');
-    const expanded = goal ? null : expandUserCommand(raw, live.runtime.session.promptTemplates);
+    const slash = !escaped && raw.startsWith('/');
+    const expanded = goal || escaped ? null : expandUserCommand(raw, live.runtime.session.promptTemplates);
     const message = expanded ? encodeUserCommandMessage(expanded.name, expanded.args, expanded.prompt) : raw;
     // Only the host's PR watcher may keep the automation bypass; a user/peer/task prompt that
     // arrives while that turn is starting must not inherit it, even if its text resembles an event.
@@ -2300,7 +2308,7 @@ export class SessionHub {
       throw new Error(
         'The session closed while preparing this message. The draft has been retained; check history before retrying.',
       );
-    if (built.message.trim() === '/reload') {
+    if (!escaped && built.message.trim() === '/reload') {
       await this.reload(id);
       return { disposition: 'handled' };
     }
@@ -2330,13 +2338,18 @@ export class SessionHub {
     this.emitMeta(m);
     this.pr.kick(id, 1_000);
     // follow_up queues while streaming, but does not start an idle agent.
-    if (busyNow && behavior === 'followUp' && !goal) return { disposition: await session.followUp(message, images) };
+    if (busyNow && behavior === 'followUp' && !goal && !escaped)
+      return { disposition: await session.followUp(message, images) };
     return new Promise((resolve, reject) => {
       let accepted = false;
       session
         .prompt(message, {
           images,
-          streamingBehavior: busyNow && !slash ? behavior || 'steer' : undefined,
+          // Pi runs extension commands before it queues, so slash commands are safe with a behavior.
+          // A leading "/" is not proof of a command: absolute paths used to fail while the turn ran.
+          streamingBehavior: busyNow ? behavior || 'steer' : undefined,
+          // An escaped slash is literal text, so pi must not dispatch it as an extension command or template.
+          expandPromptTemplates: !escaped,
           source: 'rpc',
           preflightResult: (disposition) => {
             accepted = true;

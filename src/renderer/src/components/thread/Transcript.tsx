@@ -181,8 +181,6 @@ function structuralDiff(previous: Item[], items: Item[]) {
       structural = true;
     } else if (before.kind === 'compaction' && after.kind === 'compaction' && before.open !== after.open) {
       structural = true;
-    } else if (before.kind === 'handoff' && after.kind === 'handoff' && before.open !== after.open) {
-      structural = true;
     } else if (before.kind === 'ask' && after.kind === 'ask' && !!before.resolved !== !!after.resolved) {
       structural = true;
     }
@@ -328,7 +326,7 @@ function renderItem(
     case 'compression':
       return <CompressionItem sid={sid} item={item} />;
     case 'handoff':
-      return <HandoffItem sid={sid} item={item} before={before?.get(item.key) ?? 0} />;
+      return <HandoffItem item={item} />;
     case 'peerSend':
       return <PeerSendItem item={item} />;
     case 'taskEvent':

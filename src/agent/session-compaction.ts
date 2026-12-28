@@ -1,8 +1,10 @@
 // Helpers that read what compaction and idle context rebuilds hid from a pi session's
 // model context, without deleting anything from the session file.
 import {
+  buildSessionProjection,
   getLatestCompactionEntry,
   sessionEntryToContextMessages,
+  type SessionEntry,
   type SessionManager,
 } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage } from '@shared/protocol';
@@ -60,4 +62,34 @@ export function omittedMessages(manager: SessionManager): AgentMessage[] {
     .slice(from, branch.indexOf(newest))
     .filter((entry) => omitted.has(entry.id))
     .flatMap((entry) => sessionEntryToContextMessages(entry)) as unknown as AgentMessage[];
+}
+
+/**
+ * The branch as the transcript should read it: messages an idle rebuild removed from the model's
+ * context stay visible, so the reader never loses the conversation. Null context edits are skipped
+ * while building the display projection; pi's own compactions still apply.
+ */
+export function displayProjection(manager: SessionManager): {
+  projection: ReturnType<SessionManager['buildSessionProjection']>;
+  omitted: Set<string>;
+} {
+  const branch = manager.getBranch();
+  const omitted = new Set<string>();
+  for (const entry of branch)
+    if (entry.type === 'context_edit' && entry.replacement === null) omitted.add(entry.targetId);
+  if (!omitted.size) return { projection: manager.buildSessionProjection(), omitted };
+  const isDrop = (entry: SessionEntry) => entry.type === 'context_edit' && entry.replacement === null;
+  const parents = new Map(branch.map((entry) => [entry.id, entry.parentId]));
+  const kept = branch.filter((entry) => !isDrop(entry));
+  const keptIds = new Set(kept.map((entry) => entry.id));
+  const entries = kept.map((entry) => {
+    let parentId = entry.parentId;
+    while (parentId && !keptIds.has(parentId)) parentId = parents.get(parentId) ?? null;
+    return parentId === entry.parentId ? entry : { ...entry, parentId };
+  });
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  return {
+    projection: buildSessionProjection(entries, entries.at(-1)?.id ?? null, byId),
+    omitted,
+  };
 }

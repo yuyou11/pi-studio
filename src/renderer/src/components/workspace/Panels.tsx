@@ -1007,8 +1007,8 @@ export const PreviewPanel = memo(function PreviewPanel({ s }: { s: SessionView }
               partition={tab.partition}
               title={t('panel.preview')}
               className={cn(
-                'absolute inset-0 size-full border-0 bg-white',
-                tab.id !== activeId && 'pointer-events-none invisible',
+                'absolute inset-0 size-full border-0 bg-white transition-[opacity,visibility] duration-150 ease-out motion-reduce:transition-none',
+                tab.id !== activeId && 'pointer-events-none invisible opacity-0',
               )}
               allowpopups
               webpreferences="contextIsolation=yes,sandbox=yes"
@@ -1244,7 +1244,12 @@ export const FilesPanel = memo(function FilesPanel({ s }: { s: SessionView }) {
                       ))}
                     </div>
                   </div>
-                  <FileBody s={s} d={d} source={source} viewRef={view} />
+                  <div
+                    key={`${d.path}:${source ? 'source' : 'preview'}`}
+                    className="pane-enter flex min-h-0 min-w-0 flex-1 flex-col"
+                  >
+                    <FileBody s={s} d={d} source={source} viewRef={view} />
+                  </div>
                 </>
               ) : (
                 <Empty>{t('panel.pickFile')}</Empty>
@@ -1691,7 +1696,12 @@ export const WorkspaceFilePanel = memo(function WorkspaceFilePanel({ s, d }: { s
       actions={actions}
       bodyClass="overflow-hidden flex flex-col"
     >
-      <FileBody s={s} d={d} source={source} />
+      <div
+        key={`${d.path}:${source ? 'source' : 'preview'}`}
+        className="pane-enter flex min-h-0 min-w-0 flex-1 flex-col"
+      >
+        <FileBody s={s} d={d} source={source} />
+      </div>
     </Card>
   );
 });

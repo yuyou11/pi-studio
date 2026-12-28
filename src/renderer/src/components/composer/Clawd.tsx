@@ -614,7 +614,8 @@ export function Clawd({ mood }: { mood: Mood }) {
       const perch = document.querySelector(`[${PET_PERCH_ATTR}]`);
       const box = el.parentElement;
       const lift = perch && box ? Math.max(0, box.getBoundingClientRect().top - perch.getBoundingClientRect().top) : 0;
-      el.style.bottom = lift ? `calc(100% + ${lift}px)` : '';
+      // Always keep the computed form so a lift change can transition smoothly from the previous height.
+      el.style.bottom = `calc(100% + ${lift}px)`;
     };
     const zone = track.current?.closest<HTMLElement>(`[${PET_ZONE_ATTR}]`) ?? document.body;
     const container = zone === document.body ? zone : (zone.parentElement ?? zone);
@@ -675,7 +676,11 @@ export function Clawd({ mood }: { mood: Mood }) {
   // The pet's current height above the composer, read back from the element `usePatrol` positioned.
   const bottom = (el: HTMLElement) => track.current!.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom;
   return (
-    <div ref={track} className="pointer-events-none absolute inset-x-0 bottom-full h-[34px]" aria-hidden>
+    <div
+      ref={track}
+      className="pointer-events-none absolute inset-x-0 bottom-full h-[34px] transition-[bottom] duration-200 ease-out motion-reduce:transition-none"
+      aria-hidden
+    >
       {/* A decorative drag handle: pointer-only by design. */}
       {/* oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions */}
       <div

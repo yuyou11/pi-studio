@@ -110,7 +110,7 @@ export function BrowserTaskPane({ sid, task, visible }: { sid: string; task: Bro
             partition={browserTaskPartition(task.id, tab.privateMode)}
             aria-hidden={tab.tabId !== activeTabId}
             className={cn(
-              'absolute inset-0 size-full border-0 bg-white',
+              'absolute inset-0 size-full border-0 bg-white transition-opacity duration-150 ease-out motion-reduce:transition-none',
               tab.tabId !== activeTabId && 'pointer-events-none opacity-0',
             )}
             aria-label={t('browserTask.title')}

@@ -422,7 +422,7 @@ export function PluginsSection({ catalog, project, onCatalog }: Props) {
               </Button>
             </div>
             {open === `${p.scope}:${p.source}` && (
-              <>
+              <div key={`${p.scope}:${p.source}`} className="pane-enter">
                 <DesktopItems
                   source={p.source}
                   scope={p.scope}
@@ -431,7 +431,7 @@ export function PluginsSection({ catalog, project, onCatalog }: Props) {
                   onChange={setDesktop}
                 />
                 <PluginItems plugin={p} project={project} onCatalog={onCatalog} />
-              </>
+              </div>
             )}
           </div>
         ))}

@@ -13,6 +13,7 @@ import {
   InfoIcon,
   KeyboardIcon,
   MessageCircleIcon,
+  MonitorSmartphoneIcon,
   CpuIcon,
   Minimize2Icon,
   MoonIcon,
@@ -99,6 +100,7 @@ import { ModelPicker } from './ModelPicker';
 import { ModelsSection } from './ModelsSection';
 import { PrivacySection } from './PrivacySection';
 import { ChannelsSection } from './ChannelsSection';
+import { RemoteSection } from './RemoteSection';
 import { DataSection } from './SettingsDataSection';
 import { SessionManagerSection } from './SessionManagerSection';
 import { StorageSection } from './StorageSection';
@@ -120,6 +122,7 @@ type Section =
   | 'localModels'
   | 'projects'
   | 'privacy'
+  | 'remote'
   | 'channels'
   | 'data'
   | 'sessionManager'
@@ -173,6 +176,7 @@ const SECTIONS: { id: Section; label: MessageKey | null; icon: ReactNode; groups
     ],
   },
   { id: 'privacy', label: 'settings.section.privacy', icon: <ShieldCheckIcon className="size-4" /> },
+  { id: 'remote', label: 'settings.section.remote', icon: <MonitorSmartphoneIcon className="size-4" /> },
   { id: 'channels', label: 'im.section', icon: <MessageCircleIcon className="size-4" /> },
   { id: 'data', label: 'settings.section.data', icon: <DownloadIcon className="size-4" /> },
   { id: 'sessionManager', label: 'settings.section.sessionManager', icon: <ArchiveRestoreIcon className="size-4" /> },
@@ -181,6 +185,32 @@ const SECTIONS: { id: Section; label: MessageKey | null; icon: ReactNode; groups
 ];
 /** Sections with a group list start folded; the top-level sections are what the sidebar shows first. */
 const FOLDED_BY_DEFAULT: ReadonlySet<Section> = new Set(SECTIONS.filter((x) => x.groups).map((x) => x.id));
+
+/** A closed group leaves the DOM after its collapse, so folded settings stay out of queries until opened. */
+function SettingsGroupList({ open, children }: { open: boolean; children: ReactNode }) {
+  const [mounted, setMounted] = useState(open);
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      return;
+    }
+    const timer = window.setTimeout(() => setMounted(false), 150);
+    return () => window.clearTimeout(timer);
+  }, [open]);
+  if (!mounted) return null;
+  return (
+    <div
+      className={cn(
+        'grid transition-[grid-template-rows,opacity] duration-150 ease-out motion-reduce:transition-none',
+        open ? 'pane-enter grid-rows-[1fr] opacity-100' : 'pointer-events-none grid-rows-[0fr] opacity-0',
+      )}
+      aria-hidden={!open}
+      inert={!open}
+    >
+      <div className="min-h-0 overflow-hidden">{children}</div>
+    </div>
+  );
+}
 // `keys` was the old section id: keep old links working.
 const normalizeSection = (s: string): Section => (s === 'keys' ? 'models' : (s as Section));
 const isSection = (s: string): s is Section => SECTIONS.some((x) => x.id === s || (x.id === 'models' && s === 'keys'));
@@ -1131,6 +1161,8 @@ export function SettingsApp() {
     body = <StorageSection />;
   } else if (section === 'privacy') {
     body = <PrivacySection />;
+  } else if (section === 'remote') {
+    body = <RemoteSection />;
   } else if (section === 'channels') {
     body = <ChannelsSection />;
   } else if (section === 'data') {
@@ -1367,7 +1399,7 @@ export function SettingsApp() {
                   <li key={s.id}>
                     <div
                       className={cn(
-                        'flex h-8 items-center rounded-lg text-sm text-sidebar-foreground hover:bg-sidebar-accent/60',
+                        'flex h-8 items-center rounded-lg text-sm text-sidebar-foreground transition-colors duration-150 hover:bg-sidebar-accent/60',
                         active && 'bg-sidebar-accent font-medium',
                       )}
                     >
@@ -1394,28 +1426,30 @@ export function SettingsApp() {
                         <span className="truncate">{s.label ? t(s.label) : s.id === 'work' ? 'Work' : 'Code'}</span>
                       </button>
                     </div>
-                    {open && (
-                      <ul className="mt-0.5 ml-[22px] flex flex-col gap-0.5 border-l pl-2">
-                        {s.groups!.map((g) => (
-                          <li key={g.id}>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!active) setSection(s.id);
-                                setJump({ group: g.id });
-                              }}
-                              className={cn(
-                                'h-7 w-full cursor-pointer truncate rounded-lg px-2 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-foreground',
-                                active &&
-                                  activeGroup === g.id &&
-                                  'bg-sidebar-accent/60 font-medium text-sidebar-foreground',
-                              )}
-                            >
-                              {t(g.label)}
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
+                    {s.groups && (
+                      <SettingsGroupList open={open}>
+                        <ul className="mt-0.5 ml-[22px] flex flex-col gap-0.5 border-l pl-2">
+                          {s.groups.map((g) => (
+                            <li key={g.id}>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (!active) setSection(s.id);
+                                  setJump({ group: g.id });
+                                }}
+                                className={cn(
+                                  'h-7 w-full cursor-pointer truncate rounded-lg px-2 text-left text-xs text-muted-foreground transition-colors duration-150 hover:bg-sidebar-accent hover:text-sidebar-foreground',
+                                  active &&
+                                    activeGroup === g.id &&
+                                    'bg-sidebar-accent/60 font-medium text-sidebar-foreground',
+                                )}
+                              >
+                                {t(g.label)}
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </SettingsGroupList>
                     )}
                   </li>
                 );

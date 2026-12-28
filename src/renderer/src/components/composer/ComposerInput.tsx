@@ -232,7 +232,8 @@ const acceptsGhost = (e: KeyboardEvent<HTMLTextAreaElement>) =>
 
 /** A menu item's span in the message: the /command being typed, or the @ prefix being searched. */
 const MENTION_PREFIX = /(?:^|\s)@([^\s@]*)$/;
-const COMMAND_PREFIX = /^\/[^\s]*$/;
+// A leading "//" is an escaped slash (a literal path), not the command menu.
+const COMMAND_PREFIX = /^\/(?!\/)[^\s]*$/;
 
 interface MentionSpan {
   start: number;

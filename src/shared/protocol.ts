@@ -53,6 +53,8 @@ import type {
   RemoteWorkspaceMethod,
   RemoteServeSettings,
   RemoteServeState,
+  P2PDirectSettings,
+  P2PDirectState,
   RemoteTransferMethod,
   RemoteTransferResult,
 } from './remote';
@@ -1536,6 +1538,10 @@ export interface Api {
   'remote:serveGet'(): RemoteServeState;
   'remote:serveSet'(patch: Partial<RemoteServeSettings>): RemoteServeState;
   'remote:serveRotate'(): RemoteServeState;
+  /** Direct WebRTC connection for the pi-remote phone app (no relay). */
+  'remote:p2pGet'(): P2PDirectState;
+  'remote:p2pSet'(patch: Partial<P2PDirectSettings>): P2PDirectState;
+  'remote:p2pRotate'(): P2PDirectState;
 
   'attachments:import'(sources: AttachmentSource[]): AttachmentImportResult;
   'attachments:pick'(): AttachmentImportResult;
@@ -2112,6 +2118,9 @@ export const MAIN_CHANNELS = [
   'remote:serveGet',
   'remote:serveSet',
   'remote:serveRotate',
+  'remote:p2pGet',
+  'remote:p2pSet',
+  'remote:p2pRotate',
   'attachments:import',
   'attachments:pick',
   'attachments:clipboard',

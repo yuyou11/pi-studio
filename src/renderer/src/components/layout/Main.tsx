@@ -716,7 +716,7 @@ function Thread({ sid }: { sid: string }) {
           className={cn(
             'h-full p-1 pb-2 transition-opacity duration-200 ease-out motion-reduce:transition-none',
             hidden && 'opacity-0',
-            expanded && 'absolute inset-0 z-20 bg-background',
+            expanded && 'pane-fade absolute inset-0 z-20 bg-background',
           )}
         >
           <WorkspaceSession sid={sid} tabs={tabs} />
@@ -818,6 +818,27 @@ export function Main() {
                       : pluginPage
                         ? pluginTitle
                         : undefined;
+  const pageKey = mcpPage
+    ? 'page:mcp'
+    : customize
+      ? 'page:customize'
+      : scheduled
+        ? 'page:scheduled'
+        : archived
+          ? 'page:archived'
+          : activity
+            ? 'page:activity'
+            : artifacts
+              ? 'page:artifacts'
+              : projects
+                ? 'page:projects'
+                : personasPage
+                  ? 'page:personas'
+                  : knowledgePage
+                    ? 'page:knowledge'
+                    : pluginPage
+                      ? `page:plugin:${pluginPage}`
+                      : undefined;
   const page = mcpPage ? (
     <McpPage />
   ) : customize ? (
@@ -840,7 +861,11 @@ export function Main() {
     <PluginPage />
   ) : null;
   const pane = page ? (
-    <Suspense fallback={<PaneLoader />}>{page}</Suspense>
+    <Suspense fallback={<PaneLoader />}>
+      <div key={pageKey} className="pane-fade flex min-h-0 min-w-0 flex-1 flex-col">
+        {page}
+      </div>
+    </Suspense>
   ) : sessionId ? (
     <Thread key={sessionId} sid={sessionId} />
   ) : creating ? (
@@ -853,6 +878,14 @@ export function Main() {
     )
   ) : (
     <CodeWelcome />
+  );
+  // Every pane switch gets the same short fade; keying the frame restarts it when the target changes.
+  const paneKey =
+    pageKey ?? (sessionId ? `session:${sessionId}` : creating ? 'creating' : `welcome:${view}:${welcomeKind}`);
+  const animatedPane = (
+    <div key={paneKey} className={cn('flex min-h-0 min-w-0 flex-1 flex-col', !page && 'pane-fade')}>
+      {pane}
+    </div>
   );
   // A stable render remembers its pane; a switch keeps rendering that one until the new pane's
   // commit, so the sidebar and the star paint before anything is mounted or unmounted.
@@ -870,7 +903,7 @@ export function Main() {
       <Header sid={page ? undefined : (sessionId ?? undefined)} title={title} />
       <div className="relative flex min-h-0 flex-1 flex-col">
         {minutesPage ? (
-          <div key="page-minutes" className="flex min-h-0 flex-1 flex-col">
+          <div key="page-minutes" className="pane-enter flex min-h-0 flex-1 flex-col">
             {minutesPane}
           </div>
         ) : leavingMinutes ? (
@@ -890,7 +923,7 @@ export function Main() {
                 </div>
               </>
             ) : (
-              pane
+              animatedPane
             )}
           </>
         ) : heavySwitch ? (
@@ -901,7 +934,7 @@ export function Main() {
             </div>
           </>
         ) : (
-          pane
+          animatedPane
         )}
       </div>
     </main>

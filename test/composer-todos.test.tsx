@@ -36,6 +36,11 @@ it('starts collapsed and updates the summary without opening on task changes', (
   expect(invoke).not.toHaveBeenCalled();
 });
 
+it('is a perch for the composer pet', () => {
+  render(<ComposerTodos items={items} />);
+  expect(screen.getByRole('button', { name: 'Tasks 2 remaining' }).closest('[data-pet-perch]')).toBeTruthy();
+});
+
 it('saves both choices as an app preference and uses it when the checklist remounts', () => {
   const { unmount } = render(<ComposerTodos items={items} />);
   fireEvent.click(screen.getByRole('button', { name: 'Tasks 2 remaining', expanded: false }));

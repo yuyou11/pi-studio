@@ -5,7 +5,7 @@ import { TextDecoder } from 'node:util';
 import type { WorkspaceFileContent } from '../shared/protocol';
 import { findInText, SEARCH_MAX_MATCHES, type SearchResult } from '../shared/text-search';
 
-export const MAX_FILE_BYTES = 1024 * 1024;
+export const MAX_FILE_BYTES = 300 * 1024 * 1024;
 
 export function inside(root: string, candidate: string) {
   const relative = path.relative(root, candidate);
@@ -78,21 +78,30 @@ function readSessionBytes(root: string, rel: string, max: number, allowedFiles: 
     if (!currentAllowed || current !== realFile) throw new Error('Path outside the session');
     const currentStat = fs.statSync(current);
     if (currentStat.dev !== stat.dev || currentStat.ino !== stat.ino) throw new Error('File changed while opening');
-    const buffer = Buffer.alloc(max + 1);
+    // Size the buffer to the file instead of reserving the whole limit: images, media and
+    // the 300 MiB text cap share this reader, and a small file should not allocate that much.
+    const buffer = Buffer.alloc(stat.size + 1);
     let length = 0;
     while (length < buffer.length) {
       const count = fs.readSync(fd, buffer, length, buffer.length - length, null);
       if (!count) break;
       length += count;
     }
-    return length > max ? null : buffer.subarray(0, length);
+    // The extra byte detects a file that grew while it was being read.
+    if (length > stat.size || length > max) return null;
+    return buffer.subarray(0, length);
   } finally {
     fs.closeSync(fd);
   }
 }
 
-export function readSessionFile(root: string, rel: string, allowedFiles: readonly string[] = []): string | null {
-  const content = readSessionBytes(root, rel, MAX_FILE_BYTES, allowedFiles);
+export function readSessionFile(
+  root: string,
+  rel: string,
+  allowedFiles: readonly string[] = [],
+  maxBytes = MAX_FILE_BYTES,
+): string | null {
+  const content = readSessionBytes(root, rel, maxBytes, allowedFiles);
   if (!content || content.includes(0)) return null;
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(content);

@@ -4,6 +4,7 @@ import { describe, it } from 'vitest';
 import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { HANDOFF_CUSTOM_TYPE } from '../src/shared/idle-reset';
 import { dropContextAbove, omittedMessages } from '../src/agent/hub';
+import { displayProjection } from '../src/agent/session-compaction';
 
 const user = (text: string) => ({ role: 'user' as const, content: text, timestamp: Date.now() });
 
@@ -62,5 +63,41 @@ describe('omittedMessages', () => {
     rebuild(manager);
     const shown = omittedMessages(manager);
     assert.equal(shown.filter((m) => (m as { role?: string }).role === 'custom').length, 1);
+  });
+});
+
+describe('displayProjection', () => {
+  it('keeps messages an idle rebuild dropped from the model context visible', () => {
+    const manager = SessionManager.inMemory(process.cwd());
+    manager.appendMessage(user('first'));
+    manager.appendMessage(user('second'));
+    rebuild(manager);
+    assert.deepEqual(
+      manager.buildSessionProjection().messages.map((message) => message.role),
+      ['custom'],
+    );
+    const { projection, omitted } = displayProjection(manager);
+    assert.equal(omitted.size, 2);
+    assert.deepEqual(
+      projection.messages.map((message) => message.role),
+      ['user', 'user', 'custom'],
+    );
+  });
+
+  it('keeps every earlier card and message across multiple rebuilds, while the model sees only the newest card', () => {
+    const manager = SessionManager.inMemory(process.cwd());
+    manager.appendMessage(user('first'));
+    rebuild(manager);
+    manager.appendMessage(user('second'));
+    rebuild(manager);
+    assert.deepEqual(
+      manager.buildSessionProjection().messages.map((message) => message.role),
+      ['custom'],
+    );
+    const { projection } = displayProjection(manager);
+    assert.deepEqual(
+      projection.messages.map((message) => message.role),
+      ['user', 'custom', 'user', 'custom'],
+    );
   });
 });

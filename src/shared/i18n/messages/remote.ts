@@ -1,6 +1,40 @@
 import { defineMessages } from '../define';
 
 export const remote = defineMessages({
+  'remote.direct.title': { en: 'Pi Remote (direct P2P)', zh: 'Pi Remote（点对点直连）' },
+  'remote.direct.sub': {
+    en: 'Let the pi-remote phone app connect directly; the signaling server never carries session data.',
+    zh: '让 pi-remote 手机客户端直连本机；会话数据不经过信令服务器。',
+  },
+  'remote.direct.tip': {
+    en: 'IPv6 direct is tried first, then STUN hole punching. There is no TURN or relay fallback.',
+    zh: '优先 IPv6 直连，其次是 STUN 打洞；不提供 TURN 或 Relay 中转兜底。',
+  },
+  'remote.direct.enable': { en: 'Enable direct phone access', zh: '启用手机直连' },
+  'remote.direct.online': {
+    en: 'Online · {n} phone(s) connected',
+    zh: '在线 · 已连接 {n} 台手机',
+  },
+  'remote.direct.connecting': {
+    en: 'Connecting to the signaling server…',
+    zh: '正在连接信令服务器…',
+  },
+  'remote.direct.stopped': { en: 'Off', zh: '未开启' },
+  'remote.direct.signal': { en: 'Signaling server (PC port)', zh: '信令服务器（电脑端口）' },
+  'remote.direct.signalHint': {
+    en: 'The PC connects here; the phone uses the client port, normally 6000.',
+    zh: '电脑连接此地址；手机使用客户端端口，通常是 6000。',
+  },
+  'remote.direct.code': { en: 'Pairing code', zh: '配对码' },
+  'remote.direct.codeHint': {
+    en: 'Enter it in the pi-remote app after the signaling server address.',
+    zh: '在 pi-remote 客户端填入信令服务器地址后输入此码。',
+  },
+  'remote.direct.codeTip': {
+    en: 'The pairing code is a password: the phone can run shell commands on this computer.',
+    zh: '配对码等同于密码：手机能在这台电脑上运行 shell 命令。',
+  },
+  'remote.direct.rotate': { en: 'New code', zh: '换一个配对码' },
   'remote.serve.title': { en: 'Share this computer', zh: '共享这台电脑' },
   'remote.serve.sub': {
     en: 'Let Pi-studio on another computer use the projects and sessions here.',

@@ -29,6 +29,7 @@ import { fname } from '@/lib/format';
 import { bridge, canTerminal } from '@/lib/api';
 import { WORKSPACE_WEB_PARTITION } from '@shared/workspace-web';
 import { useT } from '@/lib/i18n';
+import { cn } from '@/lib/utils';
 import {
   closeDetail,
   closeNewWorkspaceTab,
@@ -431,7 +432,7 @@ export function Workspace({ s, tabs }: { s: SessionView; tabs: WorkspaceTab[] })
             data-slot="workspace-panel"
             data-tab={tab}
             hidden={active !== tab}
-            className="min-h-0 min-w-0 flex-1"
+            className={cn('min-h-0 min-w-0 flex-1', active === tab && 'pane-fade')}
           >
             {content}
           </div>

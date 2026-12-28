@@ -231,9 +231,19 @@ export function SkillsSection({ catalog, project, onCatalog }: Props) {
   const [creating, setCreating] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
-  if (creating) return <SkillForm project={project} onCatalog={onCatalog} onDone={() => setCreating(false)} />;
+  if (creating)
+    return (
+      <div key="skill-form" className="pane-enter">
+        <SkillForm project={project} onCatalog={onCatalog} onDone={() => setCreating(false)} />
+      </div>
+    );
   const detail = catalog.skills.find((s) => s.file === open);
-  if (detail) return <SkillDetail skill={detail} onBack={() => setOpen(null)} />;
+  if (detail)
+    return (
+      <div key={`skill:${detail.file}`} className="pane-enter">
+        <SkillDetail skill={detail} onBack={() => setOpen(null)} />
+      </div>
+    );
 
   const toggle = async (s: SkillInfo, on: boolean) => {
     try {
@@ -277,7 +287,7 @@ export function SkillsSection({ catalog, project, onCatalog }: Props) {
   const reveal = (dir: string) => call('app:revealPath', dir).catch((e) => toast.error(errText(e)));
   const scopes: CustomizeScope[] = ['user', 'project', 'package'];
   return (
-    <>
+    <div key="skills-list" className="pane-enter">
       <Heading
         title={t('customize.tab.skills')}
         sub={t('skills.sub')}
@@ -389,6 +399,6 @@ export function SkillsSection({ catalog, project, onCatalog }: Props) {
       {!catalog.projectTrusted && catalog.project && (
         <p className="mt-4 text-xs text-muted-foreground">{t('skills.untrusted')}</p>
       )}
-    </>
+    </div>
   );
 }

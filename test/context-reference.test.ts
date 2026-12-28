@@ -258,6 +258,15 @@ describe('@ context (diff, terminal, session)', () => {
     ).toEqual(['看看 @diff 和 @term:zsh-1 还有 ', 'reference']);
   });
 
+  it('draws an absolute path as text, not as a leading command badge', () => {
+    expect(
+      messageSegments('/home/shark/文档', []).map((s) => (s.kind === 'text' ? s.text : `${s.kind}:${s.token}`)),
+    ).toEqual(['/home/shark/文档']);
+    expect(messageSegments('/compact', []).map((s) => (s.kind === 'text' ? s.text : `${s.kind}:${s.token}`))).toEqual([
+      'command:/compact',
+    ]);
+  });
+
   it('badges a typed @path only when the caller knows the file', () => {
     const visible = messageSegments('看 @src/a.ts 和 @nope', [], { isKnownPath: (path) => path === 'src/a.ts' });
     expect(visible.map((s) => (s.kind === 'text' ? s.text : s.token))).toEqual(['看 ', '@src/a.ts', ' 和 @nope']);

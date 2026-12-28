@@ -17,6 +17,7 @@ import type {
 } from '@shared/protocol';
 import { decodeReferencePrompt, referencePrompt, type ContextReference } from '@shared/context-reference';
 import { cacheHitRate } from '@shared/usage';
+import { isEscapedLeadingSlash, unescapeLeadingSlash } from '@shared/leading-slash';
 import { revealItem } from '@/lib/quote-links';
 import { positiveLine } from '@shared/tool-previews';
 import { decodePeerMessage } from '@shared/peer-message';
@@ -1112,7 +1113,6 @@ export async function openSession(id: string, fresh = false) {
           x.queuedPeers = r.queuedPeers;
           // The reopened transcript starts at the summary; the messages it replaced are loaded on demand.
           markCompactionHistory(x, r.hiddenMessages);
-          markHandoffHistory(x, r.handoffMessages);
         }
         x.loaded = true;
         x.setup = null;
@@ -1414,44 +1414,33 @@ function markCompactionHistory(s: SessionView, hidden: number) {
   if (card) card.hidden = hidden;
 }
 
-/** A reopened transcript has only the newest handoff card; remember what it replaced. */
-function markHandoffHistory(s: SessionView, hidden: number) {
-  const card = s.items.findLast((i): i is ItemOf<'handoff'> => i.kind === 'handoff');
-  if (card) card.hidden = hidden;
-}
-
 /**
  * Show or hide the messages a checkpoint card stands in for, loading them from the session file when
- * the view does not hold them yet. Compaction and idle rebuilds keep their history the same way.
+ * the view does not hold them yet.
  */
-async function toggleHiddenHistory(
-  id: string,
-  key: string,
-  kind: 'compaction' | 'handoff',
-  channel: 'sessions:compactedHistory' | 'sessions:handoffHistory',
-) {
+async function toggleCompactionHistoryMessages(id: string, key: string) {
   const s = getApp().sessions[id];
   const card = findByKey(s, key);
-  if (!card || card.kind !== kind || card.loading) return;
+  if (!card || card.kind !== 'compaction' || card.loading) return;
   const set = (patch: { open: boolean }) =>
     updateSession(id, (x) => {
       const c = findByKey(x, key);
-      if (c?.kind === kind) Object.assign(c, patch);
+      if (c?.kind === 'compaction') Object.assign(c, patch);
     });
   // Once loaded (or when the live transcript still holds them), the items are already above the card.
   if (s.items.findIndex((i) => i.key === key) > 0 || card.open || !card.hidden) return set({ open: !card.open });
   const busy = (loading: boolean) =>
     updateSession(id, (x) => {
       const c = findByKey(x, key);
-      if (c?.kind === kind) c.loading = loading;
+      if (c?.kind === 'compaction') c.loading = loading;
     });
   busy(true);
   try {
-    const messages = await call(channel, id);
+    const messages = await call('sessions:compactedHistory', id);
     setApp((st) => {
       const x = st.sessions[id];
       const c = findByKey(x, key);
-      if (c?.kind !== kind) return;
+      if (c?.kind !== 'compaction') return;
       const at = x.items.findIndex((i) => i.key === key);
       x.items.splice(at, 0, ...transcriptItems(x.meta, messages, st.prefs.viewMode));
       c.open = true;
@@ -1466,12 +1455,7 @@ async function toggleHiddenHistory(
 
 /** Show or hide the messages above a compaction card, loading them from the session file when needed. */
 export function toggleCompactionHistory(id: string, key: string) {
-  return toggleHiddenHistory(id, key, 'compaction', 'sessions:compactedHistory');
-}
-
-/** Show or hide the messages an idle rebuild dropped, the same way a compaction card does. */
-export function toggleHandoffHistory(id: string, key: string) {
-  return toggleHiddenHistory(id, key, 'handoff', 'sessions:handoffHistory');
+  return toggleCompactionHistoryMessages(id, key);
 }
 
 /** Expand or collapse the summary of a compaction card. */
@@ -1570,6 +1554,9 @@ export async function send(queueOnly = false, origin: 'user' | 'action' = 'user'
   if (!draft || draft.sending || getApp().creating?.kind === 'task') return;
   if (draft.preparing) return void toast.warning(t('act.waitAttachments'));
   const text = draft.text;
+  // A leading "//" is an escaped slash: send it to the host for the model, but not as a command.
+  const escaped = isEscapedLeadingSlash(text);
+  const displayText = escaped ? unescapeLeadingSlash(text) : text;
   const files = draft.attachments.slice();
   // An @ reference is only sent while its badge is still in the message: deleting the token removes the context.
   const references = draft.references.filter((reference) => !reference.token || text.includes(reference.token));
@@ -1591,11 +1578,13 @@ export async function send(queueOnly = false, origin: 'user' | 'action' = 'user'
     return;
   }
   if (s?.compacting) return void toast.warning(t('act.waitCompaction'));
-  const head = text.trim().split(/\s+/)[0];
-  // Commands the app handles itself (and pi's /skill) take no attachments; a skill may still carry @ context.
-  if ((files.length || references.length) && (head === '/goal' || desktopCommands().some(([name]) => name === head)))
-    return void toast.warning(t('act.slashNoAttach'));
-  if (head.startsWith('/') && (await slashCommand(s, head, text))) return;
+  if (!escaped) {
+    const head = text.trim().split(/\s+/)[0];
+    // Commands the app handles itself (and pi's /skill) take no attachments; a skill may still carry @ context.
+    if ((files.length || references.length) && (head === '/goal' || desktopCommands().some(([name]) => name === head)))
+      return void toast.warning(t('act.slashNoAttach'));
+    if (head.startsWith('/') && (await slashCommand(s, head, text))) return;
+  }
 
   const st = getApp();
   if (!s && st.view === 'code' && !st.prefs.project) return void toast.warning(t('act.pickProjectFirst'));
@@ -1603,7 +1592,7 @@ export async function send(queueOnly = false, origin: 'user' | 'action' = 'user'
   drafts.lock(key, true);
   if (!s) {
     try {
-      const meta = await createSession(text || files[0]?.name || 'Attachments', key);
+      const meta = await createSession(displayText || files[0]?.name || 'Attachments', key);
       key = sessionDraftKey(meta.id);
       s = getApp().sessions[meta.id];
     } catch (err) {
@@ -1619,9 +1608,11 @@ export async function send(queueOnly = false, origin: 'user' | 'action' = 'user'
   const clientId = crypto.randomUUID();
   const submission = { text, attachments: files, references, clientId };
   const payload = { text: referencePrompt(text, references), attachments: files, clientId };
+  // The host stores the unescaped prompt, so the optimistic wire must match what it will echo.
+  const optimisticPayload = escaped ? { ...payload, text: unescapeLeadingSlash(payload.text) } : payload;
   let wire: string;
   try {
-    wire = buildMessage(payload).message;
+    wire = buildMessage(optimisticPayload).message;
   } catch (err) {
     drafts.lock(key, false);
     return void drafts.error(key, err);
@@ -1631,7 +1622,7 @@ export async function send(queueOnly = false, origin: 'user' | 'action' = 'user'
   // The transcript summary belongs to the new user turn, not to the previous answer.
   updateSession(id, startChangeTurn);
   const itemKey = newKey();
-  const optimistic = !wasRunning && !text.startsWith('/');
+  const optimistic = !wasRunning && (escaped || !text.startsWith('/'));
   setApp((x) => {
     const v = x.sessions[id];
     if (!v) return;
@@ -1640,7 +1631,7 @@ export async function send(queueOnly = false, origin: 'user' | 'action' = 'user'
       {
         kind: 'user',
         key: itemKey,
-        text: payload.text,
+        text: optimisticPayload.text,
         attachments: files,
         clientId,
         predictAfter: origin === 'user',
@@ -2680,10 +2671,13 @@ async function pickRemoteFolder(title?: string): Promise<string | null> {
   }
 }
 
+/** Pick a folder where the session runs, asking the remote host when the session is remote. */
+export function pickHostFolder(title?: string): Promise<string | null> {
+  return getApp().remote ? pickRemoteFolder(title) : call('app:pickFolder', title);
+}
+
 function ensureInteractiveProject(code: string) {
-  return resolveCodeProject(code, (title) =>
-    getApp().remote ? pickRemoteFolder(title) : call('app:pickFolder', title),
-  ).catch(fail);
+  return resolveCodeProject(code, (title) => pickHostFolder(title)).catch(fail);
 }
 
 /** The host owns git operations; folder selection stays on the machine the project will live on. */

@@ -117,7 +117,6 @@ import {
   startSuggested,
   toggleCompactionHistory,
   toggleCompactionSummary,
-  toggleHandoffHistory,
   userMessageAction,
 } from '@/store/actions';
 import { drafts } from '@/store/drafts';
@@ -954,44 +953,19 @@ export const CompactionItem = memo(function CompactionItem({
 // ------------------------------------------------------------ idle rebuild
 
 /**
- * An idle rebuild: the card the model was handed instead of the conversation. The messages it replaced
- * sit above it and stay hidden until asked for, so the page reads as one continuous conversation.
+ * An idle rebuild: the model received a handoff card for context that left its window, while the
+ * transcript keeps every message visible. This line only marks where the context restarted.
  */
-export const HandoffItem = memo(function HandoffItem({
-  sid,
-  item,
-  before,
-}: {
-  sid: string;
-  item: ItemOf<'handoff'>;
-  before: number;
-}) {
+export const HandoffItem = memo(function HandoffItem({ item }: { item: ItemOf<'handoff'> }) {
   const t = useT();
-  const earlier = before + item.hidden;
   return (
-    <div className="rounded-xl surface-flat bg-muted/20">
-      <div className="flex items-center gap-2 px-3.5 py-2.5 text-sm">
-        <RotateCcwIcon className="size-4 shrink-0 text-muted-foreground" />
-        <span className="shrink-0 font-medium">{t('handoff.title')}</span>
-        <span className="min-w-0 truncate text-xs text-muted-foreground">
-          {t('handoff.card', { idle: item.idle, tokens: fmtTok(item.tokensBefore ?? 0) })}
-        </span>
-        <Tip>{t('handoff.tip')}</Tip>
-        <span className="flex-1" />
-        {earlier > 0 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-6 shrink-0 px-2 text-xs"
-            disabled={item.loading}
-            onClick={() => void toggleHandoffHistory(sid, item.key)}
-          >
-            {item.loading
-              ? t('compact.loadingEarlier')
-              : t(item.open ? 'compact.hideEarlier' : 'compact.showEarlier', { n: earlier })}
-          </Button>
-        )}
-      </div>
+    <div className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-muted-foreground">
+      <RotateCcwIcon className="size-3.5 shrink-0" />
+      <span className="shrink-0 font-medium">{t('handoff.title')}</span>
+      <span className="min-w-0 truncate">
+        {t('handoff.card', { idle: item.idle, tokens: fmtTok(item.tokensBefore ?? 0) })}
+      </span>
+      <Tip>{t('handoff.tip')}</Tip>
     </div>
   );
 });

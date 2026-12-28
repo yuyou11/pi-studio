@@ -235,7 +235,8 @@ export interface MessageSpan {
   segment: MessageSegment;
 }
 
-const COMMAND_TOKEN = /^\/[A-Za-z][\w:.-]*/;
+// A command is a whole first word; "/home/shark" is a path, not the command "/home".
+const COMMAND_TOKEN = /^\/[A-Za-z][\w:.-]*(?=\s|$)/;
 const PATH_TOKEN = /^@[\p{L}\p{N}_./-]+/u;
 /** @ tokens that only mean something with a captured reference; typed by hand they stay text. */
 const RESERVED_TOKEN = /^@(?:diff$|term:|session:)/;

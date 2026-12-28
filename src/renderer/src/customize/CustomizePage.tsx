@@ -166,15 +166,17 @@ function PromptsSection({
   const [form, setForm] = useState<PromptInfo | 'new' | null>(null);
   if (form)
     return (
-      <PromptForm
-        project={project}
-        initial={form === 'new' ? undefined : form}
-        onCatalog={onCatalog}
-        onDone={() => setForm(null)}
-      />
+      <div key="prompt-form" className="pane-enter">
+        <PromptForm
+          project={project}
+          initial={form === 'new' ? undefined : form}
+          onCatalog={onCatalog}
+          onDone={() => setForm(null)}
+        />
+      </div>
     );
   return (
-    <>
+    <div key="prompts-list" className="pane-enter">
       <Heading
         title={t('customize.tab.prompts')}
         sub={t('prompts.sub')}
@@ -208,7 +210,7 @@ function PromptsSection({
         ))}
         {!catalog.prompts.length && <Empty>{t('prompts.empty', { dir: catalog.dirs.prompts })}</Empty>}
       </Panel>
-    </>
+    </div>
   );
 }
 

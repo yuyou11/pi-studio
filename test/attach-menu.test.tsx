@@ -55,7 +55,12 @@ it('opens from the plus button, attaches files and toggles the project MCP servi
       <AttachMenu />
     </TooltipProvider>,
   );
-  fireEvent.keyDown(screen.getByRole('button', { name: 'Files, recordings and MCP services' }), { key: 'Enter' });
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Files, folders, recordings and MCP services' }), {
+    key: 'Enter',
+  });
+  await screen.findByRole('menuitem', { name: 'Add folder' });
+  const names = screen.getAllByRole('menuitem').map((item) => item.textContent?.trim());
+  expect(names.indexOf('Add folder')).toBeLessThan(names.indexOf('Add files'));
   const docs = await screen.findByRole('menuitemcheckbox', { name: 'docs' });
   const local = screen.getByRole('menuitemcheckbox', { name: 'local' });
   expect(docs.getAttribute('aria-checked')).toBe('true');
@@ -73,6 +78,44 @@ it('opens from the plus button, attaches files and toggles the project MCP servi
   fireEvent.click(screen.getByRole('menuitem', { name: 'Add files' }));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith('attachments:pick'));
   expect(getApp().prefs.project).toBe('/project');
+});
+
+it('inserts a chosen folder at the start of the message with its slash escaped', async () => {
+  invoke.mockImplementation(async (channel) => {
+    if (channel === 'customize:connectors') return [];
+    if (channel === 'app:pickFolder') return '/home/shark/project';
+    return undefined;
+  });
+  render(
+    <TooltipProvider>
+      <AttachMenu />
+    </TooltipProvider>,
+  );
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Files, folders, recordings and MCP services' }), {
+    key: 'Enter',
+  });
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Add folder' }));
+  await waitFor(() => expect(getDraft('welcome:code:/project').text).toBe('//home/shark/project '));
+  expect(invoke).toHaveBeenCalledWith('app:pickFolder', 'Add folder');
+});
+
+it('inserts a chosen folder after existing text without escaping its slash', async () => {
+  drafts.setText('welcome:code:/project', 'check ');
+  invoke.mockImplementation(async (channel) => {
+    if (channel === 'customize:connectors') return [];
+    if (channel === 'app:pickFolder') return '/home/shark/project';
+    return undefined;
+  });
+  render(
+    <TooltipProvider>
+      <AttachMenu />
+    </TooltipProvider>,
+  );
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Files, folders, recordings and MCP services' }), {
+    key: 'Enter',
+  });
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Add folder' }));
+  await waitFor(() => expect(getDraft('welcome:code:/project').text).toBe('check /home/shark/project '));
 });
 
 it('uses a history session project instead of the selected new-session project', async () => {
@@ -133,7 +176,9 @@ it('lists recording files in a submenu and attaches only their recognized text',
       <AttachMenu />
     </TooltipProvider>,
   );
-  fireEvent.keyDown(screen.getByRole('button', { name: 'Files, recordings and MCP services' }), { key: 'Enter' });
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Files, folders, recordings and MCP services' }), {
+    key: 'Enter',
+  });
   const submenu = await screen.findByRole('menuitem', { name: 'Recording files' });
   fireEvent.keyDown(submenu, { key: 'ArrowRight' });
   const item = await screen.findByRole('menuitem', { name: /Weekly sync/ });

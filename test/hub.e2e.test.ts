@@ -375,6 +375,83 @@ describe('code sessions', { timeout: 120_000 }, () => {
     );
   });
 
+  it('steers a running turn with a prompt that starts with an absolute path', async () => {
+    const faux = fauxProvider({ provider: 'path-prompt', models: [{ id: 'm' }] });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    faux.setResponses([
+      async () => {
+        await gate;
+        return fauxAssistantMessage('first turn done');
+      },
+      fauxAssistantMessage('followed up'),
+    ]);
+    driver.hub.models.registerNativeProvider(faux.provider);
+    const dir = fs.mkdtempSync(path.join(tmp, 'path-prompt-'));
+    const { id } = await driver.hub.create({
+      kind: 'work',
+      projectPath: dir,
+      model: 'path-prompt/m',
+      mode: 'default',
+      title: 'path prompt',
+      autoName: false,
+    });
+    driver.hub.update(id, { autoUpdateMetadata: false });
+    try {
+      const first = driver.hub.prompt(id, { text: 'start' }, 'steer');
+      await vi.waitFor(() => expect(driver.hub.isRunning(id)).toBe(true));
+      // Enter while running steers. The path must reach pi as prompt text, not as a slash command.
+      expect(
+        await driver.hub.prompt(id, { text: '/home/shark/文档/Projects/enghelper/ 看看这个项目' }, 'steer'),
+      ).toEqual({ disposition: 'queued' });
+      release();
+      await expect(first).resolves.toEqual({ disposition: 'started' });
+      await vi.waitFor(() => expect(driver.hub.isRunning(id)).toBe(false), { timeout: 10_000 });
+    } finally {
+      release();
+      await driver.hub.archive(id);
+    }
+  });
+
+  it('keeps a leading // as an escaped slash instead of expanding it as a command', async () => {
+    const project = makeProject('escaped-path');
+    const faux = fauxProvider({ provider: 'escaped-path', models: [{ id: 'm' }] });
+    let received = '';
+    faux.setResponses([
+      ({ messages }) => {
+        const user = [...messages].reverse().find((message) => message.role === 'user');
+        const content = user?.content;
+        received =
+          typeof content === 'string'
+            ? content
+            : (content ?? [])
+                .filter((part) => part.type === 'text')
+                .map((part) => (part.type === 'text' ? part.text : ''))
+                .join('');
+        return fauxAssistantMessage('ok');
+      },
+    ]);
+    driver.hub.models.registerNativeProvider(faux.provider);
+    const meta = await driver.hub.create({
+      kind: 'code',
+      projectPath: project,
+      model: 'escaped-path/m',
+      mode: 'auto',
+      title: 'escaped path',
+      autoName: false,
+    });
+    driver.hub.update(meta.id, { autoUpdateMetadata: false });
+    try {
+      // A real /goal would be handled by the goal extension instead of reaching the model.
+      await driver.run(meta.id, '//goal hello');
+      expect(received).toBe('/goal hello');
+    } finally {
+      await driver.hub.archive(meta.id);
+    }
+  });
+
   it('only lets the user arm auto-merge', async () => {
     const { meta } = await codeSession();
     const patch = { prAuto: { merge: true } };

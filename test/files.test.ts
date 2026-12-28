@@ -81,13 +81,21 @@ describe('session current-file reader', () => {
       assert.throws(() => readSessionFile(alias, 'outside-file'), /outside the session/);
     },
   );
-  it('bounds text at 1 MiB and rejects binaries, malformed text and directories', () => {
-    fs.writeFileSync(path.join(root, 'at-limit'), Buffer.alloc(MAX_FILE_BYTES, 97));
-    fs.writeFileSync(path.join(root, 'too-large'), Buffer.alloc(MAX_FILE_BYTES + 1, 97));
+  it('allows text previews up to 300 MiB', () => {
+    assert.equal(MAX_FILE_BYTES, 300 * 1024 * 1024);
+    const size = 2 * 1024 * 1024;
+    fs.writeFileSync(path.join(root, 'two-mib'), Buffer.alloc(size, 97));
+    assert.equal(readSessionFile(root, 'two-mib').length, size);
+  });
+  it('bounds text at the configured limit and rejects binaries, malformed text and directories', () => {
+    const limit = 4096;
+    fs.writeFileSync(path.join(root, 'at-limit'), Buffer.alloc(limit, 97));
+    fs.writeFileSync(path.join(root, 'too-large'), Buffer.alloc(limit + 1, 97));
     fs.writeFileSync(path.join(root, 'binary'), Buffer.from([97, 0, 98]));
     fs.writeFileSync(path.join(root, 'invalid-utf8'), Buffer.from([0xff, 0xfe, 0xfd]));
-    assert.equal(readSessionFile(root, 'at-limit').length, MAX_FILE_BYTES);
-    for (const rel of ['too-large', 'binary', 'invalid-utf8', 'nested']) assert.equal(readSessionFile(root, rel), null);
+    assert.equal(readSessionFile(root, 'at-limit', [], limit).length, limit);
+    for (const rel of ['too-large', 'binary', 'invalid-utf8', 'nested'])
+      assert.equal(readSessionFile(root, rel, [], limit), null);
   });
   it('does not follow a leaf swapped to an outside symlink while opening', () => {
     const victim = path.join(root, 'swapped');

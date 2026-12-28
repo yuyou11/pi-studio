@@ -46,7 +46,7 @@ const bearer = (req: http.IncomingMessage) => /^Bearer (.+)$/.exec(req.headers.a
 /** A stalled remote client must not buffer an unbounded event stream in main. */
 const MAX_SSE_BUFFER_BYTES = 1024 * 1024;
 /** Session-scoped events only matter to a client that has that session open. */
-const SESSION_SCOPED_EVENTS = new Set<HostEvent['type']>([
+export const SESSION_SCOPED_EVENTS: ReadonlySet<HostEvent['type']> = new Set<HostEvent['type']>([
   'pi',
   'ui_request',
   'ui_resolved',
@@ -56,6 +56,13 @@ const SESSION_SCOPED_EVENTS = new Set<HostEvent['type']>([
   'session_outputs',
   'context_compressed',
 ]);
+
+/** Whether an event belongs to the sessions a client has open. `undefined` means every session. */
+export function eventWanted(event: HostEvent, watched: ReadonlySet<string> | undefined): boolean {
+  if (!watched || !SESSION_SCOPED_EVENTS.has(event.type)) return true;
+  const sessionId = (event as { sessionId?: unknown }).sessionId;
+  return typeof sessionId !== 'string' || watched.has(sessionId);
+}
 
 interface RemoteStream {
   res: http.ServerResponse;
@@ -164,11 +171,7 @@ export class RemoteServer {
 
   /** A subscribed client follows only the sessions it has open; others keep receiving everything. */
   private wants(stream: RemoteStream, event: HostEvent): boolean {
-    if (!stream.clientId) return true;
-    const watched = this.subscriptions.get(stream.clientId);
-    if (!watched || !SESSION_SCOPED_EVENTS.has(event.type)) return true;
-    const sessionId = (event as { sessionId?: unknown }).sessionId;
-    return typeof sessionId !== 'string' || watched.has(sessionId);
+    return !stream.clientId || eventWanted(event, this.subscriptions.get(stream.clientId));
   }
 
   private write(stream: RemoteStream, chunk: string) {

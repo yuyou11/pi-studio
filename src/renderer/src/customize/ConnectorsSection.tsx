@@ -393,7 +393,11 @@ export function ConnectorsSection({ catalog, project, onCatalog, title, sub }: P
   };
 
   if (form)
-    return <ConnectorForm project={project} initial={form} onCatalog={onCatalog} onDone={() => setForm(null)} />;
+    return (
+      <div key="connector-form" className="pane-enter">
+        <ConnectorForm project={project} initial={form} onCatalog={onCatalog} onDone={() => setForm(null)} />
+      </div>
+    );
   const current = open && catalog.connectors.find((c) => c.name === open.name && c.scope === open.scope);
   if (current) {
     const edit = (): ConnectorDraft => ({
@@ -416,33 +420,35 @@ export function ConnectorsSection({ catalog, project, onCatalog, title, sub }: P
       oauth: current.oauth,
     });
     return (
-      <ConnectorDetail
-        c={current}
-        onBack={() => setOpen(null)}
-        onEdit={() => setForm(edit())}
-        onRemove={async () => {
-          if (
-            !(await dialogs.confirm(
-              t('connectors.confirmTitle', { name: current.name }),
-              t('connectors.confirmBody'),
-              t('connectors.deleteBtn'),
-              true,
-            ))
-          )
-            return;
-          await run(() => call('customize:connectorRemove', current.name, current.scope, project));
-          setOpen(null);
-        }}
-        onToggle={(on) =>
-          void run(() => call('customize:connectorSetEnabled', current.name, current.scope, on, project))
-        }
-        onClearOverride={() => void run(() => call('customize:connectorClearOverride', current.name, project))}
-      />
+      <div key={`connector:${current.scope}:${current.name}`} className="pane-enter">
+        <ConnectorDetail
+          c={current}
+          onBack={() => setOpen(null)}
+          onEdit={() => setForm(edit())}
+          onRemove={async () => {
+            if (
+              !(await dialogs.confirm(
+                t('connectors.confirmTitle', { name: current.name }),
+                t('connectors.confirmBody'),
+                t('connectors.deleteBtn'),
+                true,
+              ))
+            )
+              return;
+            await run(() => call('customize:connectorRemove', current.name, current.scope, project));
+            setOpen(null);
+          }}
+          onToggle={(on) =>
+            void run(() => call('customize:connectorSetEnabled', current.name, current.scope, on, project))
+          }
+          onClearOverride={() => void run(() => call('customize:connectorClearOverride', current.name, project))}
+        />
+      </div>
     );
   }
 
   return (
-    <>
+    <div key="connectors-list" className="pane-enter">
       <Heading
         title={title ?? t('connectors.title')}
         sub={sub ?? t('connectors.sub')}
@@ -493,6 +499,6 @@ export function ConnectorsSection({ catalog, project, onCatalog, title, sub }: P
         ))}
         {!catalog.connectors.length && <Empty>{t('connectors.empty')}</Empty>}
       </Panel>
-    </>
+    </div>
   );
 }

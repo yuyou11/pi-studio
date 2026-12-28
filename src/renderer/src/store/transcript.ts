@@ -1032,13 +1032,11 @@ export function replay(s: SessionView, messages: AgentMessage[], view: ViewMode,
 export function transcriptItems(meta: SessionMeta, messages: AgentMessage[], view: ViewMode): Item[] {
   const s = emptySession(meta);
   appendMessages(s, messages, view);
-  // These are shown on demand, so their own older summaries stay folded away.
+  // Loaded history keeps its own older summaries folded away.
   for (const i of s.items) {
     if (i.kind === 'compaction') {
       i.open = true;
       i.openSummary = false;
-    } else if (i.kind === 'handoff') {
-      i.open = true;
     }
   }
   return s.items;
@@ -1094,8 +1092,6 @@ function customItem(m: AgentMessage): Item | null {
     key: newKey(),
     idle: formatIdle(d.idleMinutes ?? 0),
     tokensBefore: d.tokensBefore,
-    open: false,
-    hidden: 0,
   };
 }
 
@@ -1245,8 +1241,9 @@ export function collapsedItems(items: Item[]) {
   let from = 0;
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
-    // A handoff card stands in for the messages above it exactly like a compaction checkpoint does.
-    if (item.kind !== 'compaction' && item.kind !== 'handoff') continue;
+    // An idle rebuild leaves a marker but keeps the conversation visible; only a compaction
+    // summary folds the messages above it.
+    if (item.kind !== 'compaction') continue;
     before.set(item.key, i - from);
     if (!item.open) for (let j = from; j < i; j++) hidden.add(items[j].key);
     from = i + 1;

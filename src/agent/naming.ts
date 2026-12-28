@@ -13,9 +13,12 @@ export const TIMEOUT_MS = 20_000;
 /** A longer turn can report one intermediate checkpoint before settling. */
 export const CHECKPOINT_AFTER_MS = 30_000;
 
+/** A leading slash is a command only when its first word has no path separator. */
+const isSlashCommand = (wire: string) => wire.startsWith('/') && !wire.split(/\s/, 1)[0].slice(1).includes('/');
+
 export function requestText(content: unknown): string {
   const wire = decodeUserContent(content).text.trim();
-  if (!wire || wire.startsWith('/') || isPeerMessage(wire) || isPrEvent(wire)) return '';
+  if (!wire || isSlashCommand(wire) || isPeerMessage(wire) || isPrEvent(wire)) return '';
   const command = isCommandMessage(wire) ? decodeCommandMessage(wire) : null;
   if (isCommandMessage(wire) && !command?.user) return '';
   const text = decodeTaskMessage(wire)?.prompt ?? command?.prompt ?? wire;

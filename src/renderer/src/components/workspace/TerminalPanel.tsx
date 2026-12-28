@@ -117,7 +117,7 @@ function TermView({ id, active }: { id: string; active: boolean }) {
     if (active) requestAnimationFrame(() => fit.current());
   }, [active]);
 
-  return <div ref={host} className={cn('absolute inset-0 px-2 py-1', !active && 'hidden')} />;
+  return <div ref={host} className={cn('absolute inset-0 px-2 py-1', !active && 'hidden', active && 'pane-fade')} />;
 }
 
 export function TerminalPanel({ s }: { s: SessionView }) {

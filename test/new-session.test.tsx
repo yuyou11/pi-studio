@@ -304,6 +304,23 @@ async function openSource(meta = source) {
   drafts.setText(activeDraft()!.key, 'Unsent parent draft');
 }
 
+it('sends a leading // path as literal text and shows the unescaped path', async () => {
+  invoke.mockImplementation(async (channel) => (channel === 'sessions:prompt' ? { disposition: 'sent' } : null));
+  await openSource();
+  const key = activeDraft()!.key;
+  drafts.setText(key, '//home/shark/文档 看看');
+  await send();
+  expect(invoke).toHaveBeenCalledWith(
+    'sessions:prompt',
+    source.id,
+    expect.objectContaining({ text: '//home/shark/文档 看看' }),
+    'steer',
+    expect.anything(),
+  );
+  const shown = getApp().sessions[source.id].items.find((item) => item.kind === 'user');
+  expect(shown?.text).toBe('/home/shark/文档 看看');
+});
+
 it('opens the handoff preview before spawn resolves; Start all follows only the first task', async () => {
   const first = deferred<SessionMeta>();
   const second = deferred<SessionMeta>();

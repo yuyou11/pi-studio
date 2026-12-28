@@ -20,6 +20,7 @@ beforeEach(async () => {
 
 afterEach(() => {
   vi.useRealTimers();
+  window.getSelection()?.removeAllRanges();
   el.remove();
 });
 
@@ -54,5 +55,20 @@ describe('automatic scrollbars', () => {
     el.dispatchEvent(pointerEvent('pointerup'));
     await vi.advanceTimersByTimeAsync(100);
     expect(el.hasAttribute('data-scrolling')).toBe(false);
+  });
+
+  it('marks the scroll container of the selection when a scroll key is pressed elsewhere', () => {
+    const text = document.createElement('span');
+    text.textContent = 'Transcript text';
+    el.append(text);
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    window.getSelection()?.addRange(range);
+
+    // The browser scrolls the selected text's container even though the key event targets the body.
+    document.body.focus();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+
+    expect(scrollbars.hasUserScrollIntent(el)).toBe(true);
   });
 });

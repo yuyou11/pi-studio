@@ -98,8 +98,12 @@ export const composer = defineMessages({
     en: 'Add files (type @ for a file, a terminal, the changes or another session)',
     zh: '添加文件（输入 @ 引用文件、终端、变更或其它会话）',
   },
+  'composer.addDirectory': { en: 'Add folder', zh: '添加目录' },
   'composer.addFiles': { en: 'Add files', zh: '添加文件' },
-  'composer.composerMenu': { en: 'Files, recordings and MCP services', zh: '文件、录音与 MCP 服务' },
+  'composer.composerMenu': {
+    en: 'Files, folders, recordings and MCP services',
+    zh: '文件、目录、录音与 MCP 服务',
+  },
   'composer.recordings': { en: 'Recording files', zh: '录音文件' },
   'composer.recordingsEmpty': { en: 'No recordings', zh: '还没有录音文件' },
   'composer.recordingEmptyText': {

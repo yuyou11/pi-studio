@@ -493,8 +493,11 @@ export function ProjectsPage() {
   const project = open ? folders.find((p) => p.path === open) : undefined;
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto max-w-3xl px-8 py-8 duration-200 fade-in-0 slide-in-from-bottom-1 motion-safe:animate-in">
-        {project ? <ProjectDetail key={project.path} p={project} /> : <ProjectList folders={folders} />}
+      <div
+        key={project ? `project:${project.path}` : 'projects'}
+        className="mx-auto max-w-3xl px-8 py-8 duration-200 fade-in-0 slide-in-from-bottom-1 motion-safe:animate-in"
+      >
+        {project ? <ProjectDetail p={project} /> : <ProjectList folders={folders} />}
       </div>
     </div>
   );

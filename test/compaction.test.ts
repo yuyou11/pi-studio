@@ -121,4 +121,16 @@ describe('compaction in the transcript', () => {
     );
     expect(cards(items)[0]).toMatchObject({ summary: 'older summary', open: true, openSummary: false, hidden: 0 });
   });
+
+  it('leaves the conversation visible above an idle rebuild marker', () => {
+    const items: Item[] = [
+      { kind: 'user', key: newKey(), text: 'a', attachments: [] },
+      { kind: 'text', key: newKey(), text: 'b', live: false },
+      { kind: 'handoff', key: 'h1', idle: '1h', tokensBefore: 328_000 },
+      { kind: 'text', key: newKey(), text: 'c', live: false },
+    ];
+    const collapse = collapsedItems(items);
+    expect(collapse.hidden.size).toBe(0);
+    expect(collapse.before.get('h1')).toBeUndefined();
+  });
 });

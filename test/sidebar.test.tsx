@@ -45,6 +45,24 @@ it('keeps Code summaries out of the sidebar until the session is hovered', async
   expect(container.textContent).not.toContain(summary);
 });
 
+it('freezes the hovered row controls while the title tooltip is open', async () => {
+  const { session } = mountSidebar('work', summary);
+  const row = session.parentElement!;
+  const actions = screen.getByRole('button', { name: 'Session actions' });
+  expect(actions.className).toContain('hidden');
+
+  fireEvent.pointerEnter(row, { pointerType: 'mouse' });
+  fireEvent.pointerMove(session, { pointerType: 'mouse' });
+  await screen.findByRole('tooltip');
+  expect(actions.className).not.toContain('hidden');
+  expect(actions.className).toContain('block');
+
+  // Leaving the row for the tooltip must not swap the controls back and move the anchor.
+  fireEvent.pointerLeave(row, { pointerType: 'mouse' });
+  expect(actions.className).not.toContain('hidden');
+  expect(actions.className).toContain('block');
+});
+
 it('shows the Work session tooltip on keyboard focus without repeating the title', () => {
   const { session } = mountSidebar('work', title);
   act(() => session.focus());

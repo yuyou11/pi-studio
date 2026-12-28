@@ -81,7 +81,7 @@ export function AgentsSection() {
     const set = (patch: Partial<Form>) => setForm({ ...form, ...patch });
     const existing = catalog?.agents.find((a) => a.name === form.originalName);
     return (
-      <>
+      <div key="agent-form" className="pane-enter">
         <Heading
           title={form.originalName ? t('agents.edit', { name: form.originalName }) : t('agents.new')}
           sub={t('agents.form.sub')}
@@ -149,12 +149,12 @@ export function AgentsSection() {
             )}
           </div>
         </div>
-      </>
+      </div>
     );
   }
 
   return (
-    <>
+    <div key="agents-list" className="pane-enter">
       <Heading title={t('agents.title')} sub={t('agents.sub')} tip={t('agents.tip')} />
       <div className="mb-3 flex items-center gap-2">
         <Button size="sm" onClick={() => setForm({ ...blank })}>
@@ -199,6 +199,6 @@ export function AgentsSection() {
         ))}
         {!catalog && <div className="px-4 py-3 text-sm text-muted-foreground">{t('customize.loading')}</div>}
       </Panel>
-    </>
+    </div>
   );
 }

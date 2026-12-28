@@ -428,6 +428,11 @@ function SessionRow({
   const [renaming, setRenaming] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [tooltipOpen, setTooltipOpen] = useState(false);
+  // The row replaces its timestamp with action buttons on hover, which changes the title
+  // button's width. Freeze that swap while the tooltip is open: otherwise the pointer can
+  // land on the boundary between the two tooltip positions, and they keep chasing it.
+  const [frozenRowHover, setFrozenRowHover] = useState<boolean | null>(null);
+  const rowHover = useRef(false);
   // Closing a pointer-opened context menu restores focus to the row, which must not open the title tooltip.
   const pointerContextMenu = useRef(false);
   const suppressTooltipFocus = useRef(false);
@@ -448,6 +453,9 @@ function SessionRow({
   const description = s.meta.description === s.meta.title ? undefined : s.meta.description;
   const tooltipText = [s.meta.title, description, status].filter(Boolean).join('\n');
   const autoUpdateMetadata = s.meta.autoUpdateMetadata !== false;
+  const frozen = tooltipOpen ? frozenRowHover : null;
+  const timeVisibility = frozen === null ? 'group-hover:hidden' : frozen ? 'hidden' : '';
+  const actionsVisibility = frozen === null ? 'hidden group-hover:block' : frozen ? 'block' : 'hidden';
   return (
     <div
       data-exiting={exiting || undefined}
@@ -493,6 +501,12 @@ function SessionRow({
                 onKeyDownCapture={() => {
                   pointerContextMenu.current = false;
                 }}
+                onPointerEnter={(e) => {
+                  if (e.pointerType !== 'touch') rowHover.current = true;
+                }}
+                onPointerLeave={() => {
+                  rowHover.current = false;
+                }}
                 onContextMenu={() => {
                   suppressTooltipFocus.current = pointerContextMenu.current;
                   setTooltipOpen(false);
@@ -517,6 +531,7 @@ function SessionRow({
                       open={tooltipOpen && !menuOpen}
                       onOpenChange={(open) => {
                         if (open && (menuOpen || suppressTooltipFocus.current)) return;
+                        setFrozenRowHover(open ? rowHover.current : null);
                         setTooltipOpen(open);
                       }}
                     >
@@ -557,14 +572,17 @@ function SessionRow({
                       </span>
                     )}
                     {!s.waiting && !s.compacting && !s.running && (
-                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-hover:hidden">
+                      <span className={cn('shrink-0 text-xs text-muted-foreground tabular-nums', timeVisibility)}>
                         {relativeTime}
                       </span>
                     )}
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
                         <button
-                          className="hidden shrink-0 text-muted-foreground group-hover:block hover:text-foreground data-[state=open]:block"
+                          className={cn(
+                            'shrink-0 text-muted-foreground hover:text-foreground data-[state=open]:block',
+                            actionsVisibility,
+                          )}
                           title={t('sidebar.more')}
                           aria-label={t('sidebar.sessionActions')}
                         >
@@ -583,7 +601,10 @@ function SessionRow({
                     </DropdownMenu>
                     <TooltipHint title={t('sidebar.archive')}>
                       <button
-                        className="hidden shrink-0 rounded p-0.5 text-muted-foreground group-hover:block hover:text-foreground"
+                        className={cn(
+                          'shrink-0 rounded p-0.5 text-muted-foreground hover:text-foreground',
+                          actionsVisibility,
+                        )}
                         aria-label={t('sidebar.archive')}
                         onClick={(e) => {
                           e.stopPropagation();

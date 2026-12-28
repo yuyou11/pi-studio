@@ -32,6 +32,26 @@ export const REMOTE_STALE_MS = REMOTE_HEARTBEAT_MS * 3;
 export const REMOTE_RETRY_MS = { min: 1000, max: 15_000 } as const;
 export const REMOTE_MAX_BODY_BYTES = 32 * 1024 * 1024;
 
+/** Signaling endpoint used by the pi-remote phone app. The PC connects to this port. */
+export const DEFAULT_P2P_SIGNAL_URL = 'ws://101.201.154.91:7000/';
+
+/** Settings kept on the PC for the direct (WebRTC) phone connection. */
+export interface P2PDirectSettings {
+  enabled: boolean;
+  signalUrl: string;
+  pairingCode: string;
+}
+
+export type P2PDirectPhase = 'stopped' | 'connecting' | 'online' | 'error';
+
+/** What the Remote settings panel shows for the direct connection. */
+export interface P2PDirectState extends P2PDirectSettings {
+  phase: P2PDirectPhase;
+  clients: number;
+  roomId: string;
+  error?: string;
+}
+
 /** What serves the sessions on the other end. */
 export type RemoteKind = 'desktop' | 'plugin';
 

@@ -152,8 +152,8 @@ export const workspace = defineMessages({
     zh: '无法预览图片\n不是支持的图片、不在会话文件夹内，或超过 20 MiB',
   },
   'file.noPreview': {
-    en: 'File preview unavailable\nBinary, non-text, or larger than 1 MiB',
-    zh: '无法预览文件\n二进制、非文本，或超过 1 MiB',
+    en: 'File preview unavailable\nBinary, non-text, or larger than 300 MiB',
+    zh: '无法预览文件\n二进制、非文本，或超过 300 MiB',
   },
 
   'progress.title': { en: 'Progress', zh: '进度' },

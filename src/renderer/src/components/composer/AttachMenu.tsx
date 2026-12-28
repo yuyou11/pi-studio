@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AudioLinesIcon, PaperclipIcon, PlugZapIcon, PlusIcon, Settings2Icon } from 'lucide-react';
+import { AudioLinesIcon, FolderOpenIcon, PaperclipIcon, PlugZapIcon, PlusIcon, Settings2Icon } from 'lucide-react';
 import { toast } from 'sonner';
 import type { ConnectorInfo, SessionMeta } from '@shared/protocol';
 import { formatMinutesDuration, formatMinutesTime, type MinutesRecording } from '@shared/minutes';
+import { escapeLeadingSlash } from '@shared/leading-slash';
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -18,9 +19,9 @@ import {
 import { call, errText } from '@/lib/api';
 import { useLocale, useT } from '@/lib/i18n';
 import { useShortcutTarget } from '@/lib/shortcut-keys';
-import { showMcp } from '@/store/actions';
+import { pickHostFolder, showMcp } from '@/store/actions';
 import { useApp } from '@/store/app';
-import { drafts, useDrafts } from '@/store/drafts';
+import { drafts, getDraft, useDrafts } from '@/store/drafts';
 import { loadMinutes, useMinutes } from '@/store/minutes';
 import { subscribeResource } from '@/store/resources';
 import { pickAttachments } from './ComposerInput';
@@ -90,6 +91,37 @@ export function AttachMenu({ meta }: { meta?: SessionMeta }) {
       );
   };
 
+  /** Insert a chosen folder's path at the caret; at the start of a message its slash is escaped. */
+  const attachDirectory = async () => {
+    const key = useDrafts.getState().active;
+    if (!key) return;
+    try {
+      const dir = await pickHostFolder(t('composer.addDirectory'));
+      if (!dir || useDrafts.getState().active !== key) return;
+      const current = getDraft(key);
+      if (current.sending) return;
+      const input = document.querySelector<HTMLTextAreaElement>('textarea[data-composer-input]');
+      const selection: [number, number] = input
+        ? [input.selectionStart, input.selectionEnd]
+        : [current.text.length, current.text.length];
+      // A folder at the start would read like a slash command, so double its leading slash.
+      const path = current.text.slice(0, selection[0]).trim() ? dir : escapeLeadingSlash(dir);
+      const after = current.text.slice(selection[1]);
+      const space = !after || !/^[\s.,;:!?，。；：！？、)\]]/.test(after);
+      const snippet = path + (space ? ' ' : '');
+      drafts.insert(key, snippet, selection);
+      const caret = selection[0] + snippet.length;
+      requestAnimationFrame(() => {
+        const box = document.querySelector<HTMLTextAreaElement>('textarea[data-composer-input]');
+        if (!box) return;
+        box.focus();
+        box.setSelectionRange(caret, caret);
+      });
+    } catch (err) {
+      toast.error(errText(err));
+    }
+  };
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -103,6 +135,10 @@ export function AttachMenu({ meta }: { meta?: SessionMeta }) {
         </FootButton>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" side="top" className="w-64">
+        <DropdownMenuItem onSelect={() => void attachDirectory()}>
+          <FolderOpenIcon className="size-3.5" />
+          {t('composer.addDirectory')}
+        </DropdownMenuItem>
         <DropdownMenuItem onSelect={pickAttachments}>
           <PaperclipIcon className="size-3.5" />
           {t('composer.addFiles')}

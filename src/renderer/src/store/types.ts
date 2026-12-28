@@ -187,18 +187,12 @@ export type Item =
       tokens: number;
       at: number;
     }
-  /**
-   * An idle rebuild: the card the model was handed, and the messages that left its context. Those sit
-   * above the card and stay hidden until asked for, exactly like a compaction's history.
-   */
+  /** An idle rebuild marker: the model got a handoff card, while the transcript keeps every message. */
   | {
       kind: 'handoff';
       key: string;
       idle: string;
       tokensBefore?: number;
-      open: boolean;
-      hidden: number;
-      loading?: boolean;
     }
   /** A turn the PR watcher started: shown as an incoming event, never as something the user typed. */
   | { kind: 'prEvent'; key: string; event: PrEvent; at: number }

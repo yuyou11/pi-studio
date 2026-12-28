@@ -64,6 +64,7 @@ import {
   artifactPreviewId,
 } from '@shared/artifacts';
 import {
+  DEFAULT_P2P_SIGNAL_URL,
   isRemotePort,
   isTerminalMethod,
   isTransferMethod,
@@ -77,10 +78,13 @@ import {
   type RemoteConnection,
   type RemoteConnectionDraft,
   type RemoteConnectionInfo,
+  type P2PDirectSettings,
+  type P2PDirectState,
   type RemoteServeSettings,
   type RemoteServeState,
   type RemoteWorkspaceMethod,
 } from '@shared/remote';
+import { newPairingCode, normalizePairingCode, roomIdFromPairingCode } from '@shared/remote-p2p';
 import { childEnv } from '../agent/env';
 import { listPets, removePet, savePet } from '../agent/pets';
 import {
@@ -99,6 +103,7 @@ import { localPath } from '../agent/local-path';
 import { RemoteClient, pingRemote } from '../agent/remote/client';
 import { Tunnel } from '../agent/remote/tunnel';
 import { newRemoteToken, remoteUrls, RemoteServer } from '../agent/remote/server';
+import { normalizeP2PSignalUrl, P2PRemoteHost } from '../agent/remote/p2p-host';
 import { browse, ProjectBook } from '../agent/remote/workspace';
 import { resolveLocale } from '@shared/i18n';
 import { setActiveLocale, tr } from '@shared/i18n/runtime';
@@ -919,6 +924,78 @@ async function setServe(patch: Partial<RemoteServeSettings>) {
   return applyServe();
 }
 
+// ------------------------------------------------------------ pi-remote direct (P2P)
+
+const REMOTE_P2P_KEY = 'remoteP2P';
+let p2pHost: P2PRemoteHost | null = null;
+let p2pStartError: string | undefined;
+
+function p2pSettings(): P2PDirectSettings {
+  const saved = store.get<Partial<P2PDirectSettings>>(REMOTE_P2P_KEY, {});
+  let pairingCode = typeof saved.pairingCode === 'string' ? saved.pairingCode : '';
+  try {
+    pairingCode = pairingCode ? normalizePairingCode(pairingCode) : newPairingCode();
+  } catch {
+    pairingCode = newPairingCode();
+  }
+  const signalUrl =
+    typeof saved.signalUrl === 'string' && saved.signalUrl.trim() ? saved.signalUrl.trim() : DEFAULT_P2P_SIGNAL_URL;
+  const settings: P2PDirectSettings = { enabled: saved.enabled === true, signalUrl, pairingCode };
+  if (
+    saved.enabled !== settings.enabled ||
+    saved.signalUrl !== settings.signalUrl ||
+    saved.pairingCode !== settings.pairingCode
+  )
+    store.set(REMOTE_P2P_KEY, settings);
+  return settings;
+}
+
+function p2pState(): P2PDirectState {
+  const settings = p2pSettings();
+  const live = p2pHost?.state();
+  const state: P2PDirectState = {
+    ...settings,
+    phase: live?.phase ?? 'stopped',
+    clients: live?.clients ?? 0,
+    roomId: live?.roomId ?? roomIdFromPairingCode(settings.pairingCode),
+  };
+  const error = live?.error ?? p2pStartError;
+  if (error) state.error = error;
+  return state;
+}
+
+async function applyP2P(): Promise<P2PDirectState> {
+  await p2pHost?.stop().catch(() => {});
+  p2pHost = null;
+  p2pStartError = undefined;
+  const settings = p2pSettings();
+  if (settings.enabled) {
+    try {
+      p2pHost = new P2PRemoteHost({
+        backend: serveBackend,
+        signalUrl: settings.signalUrl,
+        pairingCode: settings.pairingCode,
+        name: os.hostname(),
+        platform: process.platform,
+      });
+      p2pHost.start();
+    } catch (err) {
+      p2pHost = null;
+      p2pStartError = err instanceof Error ? err.message : String(err);
+    }
+  }
+  return p2pState();
+}
+
+async function setP2P(patch: Partial<P2PDirectSettings>): Promise<P2PDirectState> {
+  const next = { ...p2pSettings() };
+  if (typeof patch.enabled === 'boolean') next.enabled = patch.enabled;
+  if (typeof patch.signalUrl === 'string') next.signalUrl = normalizeP2PSignalUrl(patch.signalUrl);
+  if (typeof patch.pairingCode === 'string') next.pairingCode = normalizePairingCode(patch.pairingCode);
+  store.set(REMOTE_P2P_KEY, next);
+  return applyP2P();
+}
+
 // ------------------------------------------------------------ IPC
 
 /** Folders the app may open or reveal: its own data, pi's config, projects and Work folders. */
@@ -1224,6 +1301,9 @@ const handlers: MainHandlers = {
   'remote:serveGet': () => serveState(),
   'remote:serveSet': (patch) => setServe(patch || {}),
   'remote:serveRotate': () => setServe({ token: newRemoteToken() }),
+  'remote:p2pGet': () => p2pState(),
+  'remote:p2pSet': (patch) => setP2P(patch || {}),
+  'remote:p2pRotate': () => setP2P({ pairingCode: newPairingCode() }),
   'work:folders': () => workFolders(),
   'work:addFolder': async () => {
     const dir = await pickFolder();
@@ -1440,6 +1520,7 @@ void app.whenReady().then(async () => {
       if (event.type === 'host_exit') browserTasks.clear();
       if (!activeRemote) routeHostEvent(event);
       remoteServer?.publish(event);
+      p2pHost?.publish(event);
     },
     { run: ({ sid, id, command }) => browserTasks.run(sid, id, command), abort: (id) => browserTasks.abort(id) },
   );
@@ -1450,6 +1531,7 @@ void app.whenReady().then(async () => {
   protocol.handle(MINUTES_AUDIO_SCHEME, (request) => serveMinutesAudio(request, dataDir()));
   registerIpc();
   void applyServe();
+  void applyP2P();
   nativeTheme.on('updated', () => {
     // Following the system: repaint both windows and tell the renderers.
     if (settingsValue().theme === 'light' || settingsValue().theme === 'dark') return;
@@ -1474,6 +1556,7 @@ app.on('before-quit', async (e) => {
   closeRemote();
   remoteTunnel.stop();
   await remoteServer?.stop().catch(() => {});
+  await p2pHost?.stop().catch(() => {});
   await agent?.stop().catch(() => {});
   app.quit();
 });

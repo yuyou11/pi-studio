@@ -410,7 +410,7 @@ export function UsagePanel({ days }: { days: UsageRange }) {
                   <Segmented compact value={split} options={splits} onChange={setSplit} />
                 </div>
               </div>
-              <div className="mt-3 flex flex-col gap-5">
+              <div key={`${days}:${metric}:${drawn}`} className="pane-enter mt-3 flex flex-col gap-5">
                 <ChartSvg summary={summary} metric={metric} kind={drawn} />
                 <SeriesList summary={summary} metric={metric} />
               </div>

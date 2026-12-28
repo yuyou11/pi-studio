@@ -14,6 +14,8 @@ describe('session descriptions', () => {
     expect(requestText(encodeTaskMessage('Redirects', prompt))).toBe('Fix login redirects');
     expect(requestText(encodePeerMessage({ id: 'other', title: 'Another session' }, 'What did you do?'))).toBe('');
     expect(requestText('/reload')).toBe('');
+    expect(requestText('/home/shark/文档')).toBe('/home/shark/文档');
+    expect(requestText('/compact')).toBe('');
   });
 
   it('validates the output independently of the title and bounds the description', () => {

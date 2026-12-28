@@ -26,6 +26,13 @@ export const markUserScrollIntent = (target: EventTarget | null) => {
   for (let el: Element | null = start; el; el = el.parentElement) userScrollIntent.set(el, until);
 };
 
+/** The element a keyboard-driven scroll of the current selection would start from. */
+const selectionAnchorElement = () => {
+  const anchor = window.getSelection()?.anchorNode;
+  if (!anchor) return null;
+  return anchor instanceof Element ? anchor : anchor.parentElement;
+};
+
 document.addEventListener('wheel', (e) => markUserScrollIntent(e.target), { capture: true, passive: true });
 document.addEventListener('touchstart', (e) => markUserScrollIntent(e.target), { capture: true, passive: true });
 document.addEventListener('touchmove', (e) => markUserScrollIntent(e.target), { capture: true, passive: true });
@@ -46,7 +53,12 @@ window.addEventListener('blur', () => activePointers.clear());
 document.addEventListener(
   'keydown',
   (e) => {
-    if (SCROLL_KEYS.has(e.key)) markUserScrollIntent(e.target);
+    if (!SCROLL_KEYS.has(e.key)) return;
+    markUserScrollIntent(e.target);
+    // With focus on the document itself (for example after clicking transcript text), the browser
+    // scrolls the scrollable ancestor of the selection rather than the event target.
+    if (e.target === document.body || e.target === document.documentElement)
+      markUserScrollIntent(selectionAnchorElement());
   },
   { capture: true, passive: true },
 );
