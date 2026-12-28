@@ -5,9 +5,6 @@ export interface PresentedFile {
   description?: string;
 }
 
-/** Per-call ceiling; the tool asks the model for the one or two files that actually matter. */
-export const MAX_PRESENTED_FILES = 8;
-
 export function isPresentedFile(value: unknown): value is PresentedFile {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
   const file = value as Record<string, unknown>;

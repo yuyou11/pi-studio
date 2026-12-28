@@ -44,6 +44,9 @@ export const widgets = defineMessages({
     en: 'Open the containing folder · Ctrl+click to choose an app',
     zh: '打开所在文件夹 · Ctrl+点击选择打开方式',
   },
+  'md.linkActions': { en: 'Link actions', zh: '链接操作' },
+  'md.openDefault': { en: 'Open with default app', zh: '用默认程序打开' },
+  'md.openFolder': { en: 'Open containing folder', zh: '打开所在文件夹' },
   'md.openPathFailed': { en: 'Could not open {path}', zh: '无法打开 {path}' },
   'md.imageUnavailable': { en: 'Image unavailable: {name}', zh: '图片无法显示：{name}' },
 

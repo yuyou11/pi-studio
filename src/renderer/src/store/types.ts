@@ -51,17 +51,28 @@ export interface ToolGroupItem {
   thoughtsOpen?: boolean;
 }
 
+export interface TaskEventItem {
+  kind: 'taskEvent';
+  key: string;
+  text: string;
+  task?: TaskNotification;
+}
+
+export type WorkFoldEntry = ToolGroupItem | TaskEventItem;
+
 /** A display-only summary that hides the tool groups which preceded one assistant text block. */
 export interface WorkFoldItem {
   kind: 'workFold';
   key: string;
   /** The following text item; its `workOpen` stores the user's explicit choice. */
   textKey: string;
-  groups: ToolGroupItem[];
+  entries: WorkFoldEntry[];
   open: boolean;
   thoughts: number;
   commands: number;
   readFiles: number;
+  tasksStarted: number;
+  tasksFinished: number;
 }
 
 export type Item =
@@ -114,7 +125,7 @@ export type Item =
       error?: string;
       at: number;
     }
-  | { kind: 'taskEvent'; key: string; text: string; task?: TaskNotification }
+  | TaskEventItem
   | {
       kind: 'peerSend';
       key: string;
@@ -196,7 +207,7 @@ export type Item =
     }
   /** A turn the PR watcher started: shown as an incoming event, never as something the user typed. */
   | { kind: 'prEvent'; key: string; event: PrEvent; at: number }
-  | { kind: 'foot'; key: string; t: number; usage?: string };
+  | { kind: 'foot'; key: string; t: number; usage?: string; deliverables?: FileOutput[] };
 
 export type ItemOf<K extends Item['kind']> = Extract<Item, { kind: K }>;
 
@@ -294,6 +305,8 @@ export interface SessionView {
   outputs: FileOutput[];
   /** Files listed or changed during the current user turn, for the transcript summary. */
   turnOutputs: FileOutput[];
+  /** Declared deliverables of the current turn, copied onto the turn's foot card when it ends. */
+  turnDeliverables: FileOutput[];
   /** Files changed during the current user turn, for the transcript summary. */
   turnChanges: SessionChange[];
   /** The cumulative session changes, used as the Diff source outside git repositories. */

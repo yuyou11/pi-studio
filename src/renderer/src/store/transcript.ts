@@ -35,7 +35,7 @@ import { t } from '@/lib/i18n';
 import { bareName, nestedCalls, toolFromArgs, toolLabel, type ToolState } from '@/lib/tools';
 import type { ViewMode } from '@/lib/constants';
 import { readPanels, readWorkspaceTab, readWorkspaceTabOrder } from './layout';
-import type { Item, ItemOf, SessionChange, SessionView, ThinkStep, Todo } from './types';
+import type { FileOutput, Item, ItemOf, SessionChange, SessionView, ThinkStep, Todo } from './types';
 
 export interface Effects {
   scheduleChanges?: boolean;
@@ -81,6 +81,7 @@ export function emptySession(meta: SessionMeta): SessionView {
     lastTodos: [],
     outputs: [],
     turnOutputs: [],
+    turnDeliverables: [],
     turnChanges: [],
     sessionChanges: [],
     changes: [],
@@ -231,11 +232,25 @@ export function addOutputs(s: SessionView, files: readonly (string | PresentedFi
       continue;
     }
     if (!isPresentedFile(file)) continue;
-    recordOutput(s, relPath(s.meta.cwd, file.path), 'write', Date.now(), {
-      description: file.description?.trim() || undefined,
-      presented: true,
-    });
+    const path = relPath(s.meta.cwd, file.path);
+    const description = file.description?.trim() || undefined;
+    recordOutput(s, path, 'write', Date.now(), { description, presented: true });
+    const prior = s.turnDeliverables.find((output) => output.path === path);
+    if (prior) {
+      prior.t = Date.now();
+      if (description) prior.description = description;
+    } else {
+      s.turnDeliverables.push({ path, kind: 'write', t: Date.now(), description, presented: true });
+    }
   }
+}
+
+/** Hand the turn's declared deliverables to its footer, and start the next turn empty. */
+function takeTurnDeliverables(s: SessionView): FileOutput[] | undefined {
+  if (!s.turnDeliverables.length) return undefined;
+  const files = s.turnDeliverables.map((file) => ({ ...file }));
+  s.turnDeliverables = [];
+  return files;
 }
 
 function recordChange(
@@ -920,6 +935,7 @@ export function settle(s: SessionView, aborted: boolean, view: ViewMode): Effect
         dur: fmtDur(elapsed),
         tokens: fmtTok(s.tokens),
       }),
+      deliverables: takeTurnDeliverables(s),
     },
     view,
   );
@@ -1012,6 +1028,7 @@ export function replay(s: SessionView, messages: AgentMessage[], view: ViewMode,
   s.lastTodos = [];
   s.outputs = [];
   s.turnOutputs = [];
+  s.turnDeliverables = [];
   s.turnChanges = [];
   s.sessionChanges = [];
   s.streamTokens = 0;
@@ -1119,8 +1136,9 @@ function appendMessages(s: SessionView, messages: AgentMessage[], view: ViewMode
     if (m.role === 'user') {
       const user = decodeUserContent(m.content);
       if (user.text.startsWith('[pi-desktop]')) continue;
+      const deliverables = sawAssistant ? takeTurnDeliverables(s) : undefined;
       startChangeTurn(s);
-      if (sawAssistant) s.items.push({ kind: 'foot', key: newKey(), t: m.timestamp || Date.now() });
+      if (sawAssistant) s.items.push({ kind: 'foot', key: newKey(), t: m.timestamp || Date.now(), deliverables });
       sawAssistant = false;
       const event = decodePrEvent(user.text);
       if (event) {
@@ -1199,7 +1217,13 @@ function appendMessages(s: SessionView, messages: AgentMessage[], view: ViewMode
       });
     }
   }
-  if (sawAssistant && !streaming) s.items.push({ kind: 'foot', key: newKey(), t: s.meta.updatedAt });
+  if (sawAssistant && !streaming)
+    s.items.push({
+      kind: 'foot',
+      key: newKey(),
+      t: s.meta.updatedAt,
+      deliverables: takeTurnDeliverables(s),
+    });
 }
 
 /**

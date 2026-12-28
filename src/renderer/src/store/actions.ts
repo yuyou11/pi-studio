@@ -2309,13 +2309,8 @@ function setFileDetail(s: SessionView, detail: FileDetail) {
 }
 
 const fileRequests = new Map<string, number>();
-/**
- * Show the current contents of a session file in the detail panel, at a line.
- * Images show as images; `fallbackImage` (what a read tool returned) covers files outside the session.
- * The file takes a tab of the Files card: the preview tab if nobody pinned it, else a new one (`pin` keeps it).
- */
-/** A local path the user clicked: its folder, or the system's open-with on Ctrl/Cmd+click. */
-export async function openLocalPath(path: string, how: 'folder' | 'with') {
+/** A local path the user clicked: its folder, default app, or the system's open-with on Ctrl/Cmd+click. */
+export async function openLocalPath(path: string, how: 'folder' | 'default' | 'with') {
   try {
     await call('app:openLocalPath', path, how);
   } catch {
@@ -2323,6 +2318,22 @@ export async function openLocalPath(path: string, how: 'folder' | 'with') {
   }
 }
 
+/** A file reference from a reply, opened in the system default app or revealed in its folder. */
+export async function openSessionPath(sid: string | undefined, path: string, reveal: boolean) {
+  const id = sid ?? getApp().current;
+  if (!id) return;
+  try {
+    await call('sessions:openPath', id, path, reveal);
+  } catch {
+    toast.error(t('md.openPathFailed', { path }));
+  }
+}
+
+/**
+ * Show the current contents of a session file in the detail panel, at a line.
+ * Images show as images; `fallbackImage` (what a read tool returned) covers files outside the session.
+ * The file takes a tab of the Files card: the preview tab if nobody pinned it, else a new one (`pin` keeps it).
+ */
 export async function openFileRef(path: string, line?: number, fallbackImage?: string, pin = false) {
   const s = currentSession();
   if (!s) return;
@@ -2502,8 +2513,12 @@ async function pruneOutputs(id: string) {
     updateSession(id, (v) => {
       v.outputs = v.outputs.filter((o) => alive.has(o.path));
       v.turnOutputs = v.turnOutputs.filter((o) => alive.has(o.path));
+      v.turnDeliverables = v.turnDeliverables.filter((o) => alive.has(o.path));
       v.turnChanges = v.turnChanges.filter((change) => alive.has(change.path));
       v.sessionChanges = v.sessionChanges.filter((change) => alive.has(change.path));
+      for (const item of v.items)
+        if (item.kind === 'foot' && item.deliverables)
+          item.deliverables = item.deliverables.filter((file) => alive.has(file.path));
     });
   } catch {
     // Keep the list as it is when the check fails.

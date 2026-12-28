@@ -1636,7 +1636,23 @@ export const WorkFoldItem = memo(function WorkFoldItem({
       }),
     );
   }
-  const label = parts.length ? parts.join(t('work.separator')) : groupSummary(item.groups.flatMap((g) => g.tools));
+  if (item.tasksStarted) {
+    parts.push(
+      t(item.tasksStarted === 1 ? 'work.tasksStarted.one' : 'work.tasksStarted.other', {
+        n: item.tasksStarted,
+      }),
+    );
+  }
+  if (item.tasksFinished) {
+    parts.push(
+      t(item.tasksFinished === 1 ? 'work.tasksFinished.one' : 'work.tasksFinished.other', {
+        n: item.tasksFinished,
+      }),
+    );
+  }
+  const label = parts.length
+    ? parts.join(t('work.separator'))
+    : groupSummary(item.entries.flatMap((entry) => (entry.kind === 'group' ? entry.tools : [])));
 
   return (
     <Collapsible
@@ -1663,9 +1679,13 @@ export const WorkFoldItem = memo(function WorkFoldItem({
       </CollapsibleTrigger>
       <CollapsibleContent className="overflow-hidden motion-safe:data-[state=closed]:animate-collapsible-up motion-safe:data-[state=open]:animate-collapsible-down">
         <div className="mt-2 mb-1 ml-[calc(--spacing(2)-1px)] flex min-w-0 flex-col gap-2 border-l pr-1 pl-4">
-          {item.groups.map((group) => (
-            <GroupItem key={group.key} sid={sid} item={group} view={view} />
-          ))}
+          {item.entries.map((entry) =>
+            entry.kind === 'group' ? (
+              <GroupItem key={entry.key} sid={sid} item={entry} view={view} />
+            ) : (
+              <TaskEventItem key={entry.key} item={entry} />
+            ),
+          )}
         </div>
       </CollapsibleContent>
     </Collapsible>

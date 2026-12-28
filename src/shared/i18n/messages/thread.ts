@@ -185,6 +185,10 @@ export const thread = defineMessages({
   'work.commands.other': { en: '{n} commands', zh: '运行 {n} 条命令' },
   'work.reads.one': { en: '1 file read', zh: '读取 1 个文件' },
   'work.reads.other': { en: '{n} files read', zh: '读取 {n} 个文件' },
+  'work.tasksStarted.one': { en: '1 background task started', zh: '开始 1 个后台任务' },
+  'work.tasksStarted.other': { en: '{n} background tasks started', zh: '开始 {n} 个后台任务' },
+  'work.tasksFinished.one': { en: '1 background task finished', zh: '结束 1 个后台任务' },
+  'work.tasksFinished.other': { en: '{n} background tasks finished', zh: '结束 {n} 个后台任务' },
   'work.separator': { en: ' · ', zh: ' · ' },
 
   'perm.allowed': { en: 'Allowed', zh: '已允许' },

@@ -1187,13 +1187,17 @@ const handlers: MainHandlers = {
     else void shell.openPath(dir);
   },
   // A path a reply mentions. The user clicked it, so both actions are meant: the folder on a plain click,
-  // the system's open-with on Ctrl/Cmd+click. `~` is the only shorthand to expand; a path that is gone
-  // reports back instead of opening nothing.
+  // the default app from the context menu, or the system's open-with on Ctrl/Cmd+click. `~` is the only
+  // shorthand to expand; a path that is gone reports back instead of opening nothing.
   'app:openLocalPath': async (raw, mode) => {
     const abs = path.resolve(String(raw).replace(/^~(?=$|[\\/])/, os.homedir()));
     if (!fs.existsSync(abs)) throw new Error(`${raw} no longer exists`);
     if (mode === 'folder') shell.showItemInFolder(abs);
-    else await openWithSystem(abs);
+    else if (mode === 'with') await openWithSystem(abs);
+    else {
+      const error = await shell.openPath(abs);
+      if (error) throw new Error(error);
+    }
   },
 
   'settings:open': (section) => openSettings(section),

@@ -294,6 +294,7 @@ function QuotePins({ pins }: { pins?: QuotePin[] }) {
 
 function renderItem(
   sid: string,
+  cwd: string,
   item: Item,
   view: string,
   quoted?: (string | null)[],
@@ -334,7 +335,16 @@ function renderItem(
     case 'prEvent':
       return <PrEventItem sid={sid} item={item} />;
     case 'foot':
-      return <FootItem sid={sid} item={item} prevText={foot?.prevText} forkAt={foot?.forkAt} />;
+      return (
+        <>
+          <FootItem sid={sid} item={item} prevText={foot?.prevText} forkAt={foot?.forkAt} />
+          {!!item.deliverables?.length && (
+            <div className="mt-2">
+              <Deliverables files={item.deliverables} cwd={cwd} />
+            </div>
+          )}
+        </>
+      );
   }
 }
 
@@ -1502,6 +1512,7 @@ export function Transcript({ s }: { s: SessionView }) {
                     <div key={item.key} data-item-key={item.key} className="transcript-item">
                       {renderItem(
                         s.meta.id,
+                        s.meta.cwd,
                         item,
                         view,
                         links.targets.get(item.key),
@@ -1534,6 +1545,7 @@ export function Transcript({ s }: { s: SessionView }) {
                   <div key={item.key} data-item-key={item.key} className="transcript-item">
                     {renderItem(
                       s.meta.id,
+                      s.meta.cwd,
                       item,
                       view,
                       links.targets.get(item.key),
@@ -1555,7 +1567,6 @@ export function Transcript({ s }: { s: SessionView }) {
               />
             ))}
             {showChangedFiles && <ChangedFiles s={s} />}
-            {showChangedFiles && <Deliverables s={s} />}
             {s.setup && <SetupCard steps={s.setup} />}
             <StatusLine s={s} />
           </div>

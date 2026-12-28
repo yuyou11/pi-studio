@@ -1,12 +1,12 @@
-// The card of files the model declared with `pidesk_present_files`. It is drawn once at the end of the
-// reply, from the session's outputs, so the card is in the same place no matter when the model called the
-// tool. Code edits stay in the changed-files card above it.
-import { memo, useMemo, useState } from 'react';
+// The card of files the model declared with `pidesk_present_files` in one turn. It is drawn once at the
+// end of that turn, from the deliverables snapshotted onto its footer, so the card is in the same place
+// no matter when the model called the tool.
+import { memo, useState } from 'react';
 import { FileBoxIcon, FolderOpenIcon } from 'lucide-react';
 import { fdir, fname } from '@/lib/format';
 import { useT } from '@/lib/i18n';
 import { openFileRef, openLocalPath } from '@/store/actions';
-import type { SessionView } from '@/store/types';
+import type { FileOutput } from '@/store/types';
 
 /** Beyond this many deliverables the card folds the rest away. */
 const MAX_INLINE_DELIVERABLES = 5;
@@ -14,16 +14,14 @@ const MAX_INLINE_DELIVERABLES = 5;
 const isAbsolutePath = (path: string) => /^(?:[A-Za-z]:[\\/]|[\\/])/.test(path);
 const absolute = (cwd: string, path: string) => (isAbsolutePath(path) ? path : `${cwd.replace(/[\\/]+$/, '')}/${path}`);
 
-export const Deliverables = memo(function Deliverables({ s }: { s: SessionView }) {
+export const Deliverables = memo(function Deliverables({ files, cwd }: { files: readonly FileOutput[]; cwd: string }) {
   const t = useT();
   const [expanded, setExpanded] = useState(false);
-  // Declaration order, which is the model's own priority order; the changed-files card sorts by time.
-  const files = useMemo(() => s.outputs.filter((file) => file.presented), [s.outputs]);
   if (!files.length) return null;
   const initial = files.slice(0, MAX_INLINE_DELIVERABLES);
   const extra = files.slice(MAX_INLINE_DELIVERABLES);
-  const renderFile = (file: SessionView['outputs'][number]) => {
-    const openable = absolute(s.meta.cwd, file.path);
+  const renderFile = (file: FileOutput) => {
+    const openable = absolute(cwd, file.path);
     return (
       <li key={file.path} className="flex items-center gap-1 rounded-md hover:bg-accent">
         <button
@@ -53,7 +51,7 @@ export const Deliverables = memo(function Deliverables({ s }: { s: SessionView }
     );
   };
   return (
-    <section className="rounded-xl surface-flat bg-card/60 px-3.5 py-2.5">
+    <section data-deliverables className="rounded-xl surface-flat bg-card/60 px-3.5 py-2.5">
       <div className="mb-2 flex items-center gap-2 text-sm font-medium">
         <FileBoxIcon className="size-4 shrink-0 text-muted-foreground" />
         <span className="min-w-0 flex-1">{t('thread.deliverables')}</span>

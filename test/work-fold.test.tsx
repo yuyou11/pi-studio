@@ -3,6 +3,7 @@ import './renderer-dom';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import type { SessionMeta } from '@shared/protocol';
+import { TASK_NOTIFICATION_TYPE } from '@shared/task-message';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Transcript } from '@/components/thread/Transcript';
 import { emptySession, replay } from '@/store/transcript';
@@ -44,6 +45,13 @@ const result = (id: string, name: string) => ({
   toolCallId: id,
   toolName: name,
   content: [],
+});
+const taskNotice = (id: string, title: string, state = 'done') => ({
+  role: 'custom' as const,
+  customType: TASK_NOTIFICATION_TYPE,
+  display: true,
+  content: `<task-notification id="${id}" status="${state}">\nBackground task "${title}" finished.\n</task-notification>`,
+  details: { id, title, state },
 });
 
 beforeEach(() => {
@@ -190,4 +198,68 @@ it('keeps the fold open by default in detail view modes', () => {
   const button = screen.getByRole('button', { name: '1 thinking round · 1 file read' });
   expect(button.getAttribute('aria-expanded')).toBe('true');
   expect(screen.getByTitle('Read a.ts')).toBeTruthy();
+});
+
+it('folds background task starts and finishes with the following reply', () => {
+  const session = emptySession(meta);
+  session.loaded = true;
+  replay(
+    session,
+    [
+      { role: 'user', content: 'Build it in the background' },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'thinking', thinking: 'Start the background build' },
+          {
+            type: 'toolCall',
+            id: 'bg-1',
+            name: 'pidesk_task',
+            arguments: { description: 'Build', prompt: 'Run the build', run_in_background: true },
+          },
+        ],
+      },
+      {
+        role: 'toolResult',
+        toolCallId: 'bg-1',
+        toolName: 'pidesk_task',
+        content: [{ type: 'text', text: 'Started in the background' }],
+        details: { background: true },
+      },
+      { role: 'assistant', content: [{ type: 'text', text: 'Build is running.' }] },
+      taskNotice('bg-1', 'Build'),
+      { role: 'assistant', content: [{ type: 'text', text: 'Build finished.' }] },
+    ],
+    'normal',
+  );
+  show(session);
+
+  expect(document.querySelectorAll('[data-work-fold]')).toHaveLength(2);
+  const started = screen.getByRole('button', { name: '1 thinking round · 1 background task started' });
+  const finished = screen.getByRole('button', { name: '1 background task finished' });
+  expect(started.getAttribute('aria-expanded')).toBe('false');
+  expect(finished.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.getByText('Build is running.')).toBeTruthy();
+  expect(screen.getByText('Build finished.')).toBeTruthy();
+  expect(screen.queryByText('Background task finished: Build')).toBeNull();
+
+  fireEvent.click(finished);
+  expect(screen.getByText('Background task finished: Build')).toBeTruthy();
+});
+
+it('keeps a trailing background task notice visible without a following reply', () => {
+  const session = emptySession(meta);
+  session.loaded = true;
+  replay(
+    session,
+    [
+      { role: 'user', content: 'Build it' },
+      { role: 'assistant', content: [{ type: 'text', text: 'Started.' }] },
+      taskNotice('bg-1', 'Build'),
+    ],
+    'normal',
+  );
+  show(session);
+
+  expect(screen.getByText('Background task finished: Build')).toBeTruthy();
 });

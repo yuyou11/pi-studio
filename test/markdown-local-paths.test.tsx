@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import './renderer-dom';
-import { fireEvent, render, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { invoke } from './renderer-dom';
 
@@ -31,6 +31,46 @@ describe('local paths in replies', () => {
     const r = render(<MarkdownBlocks text={`见 ${path}。`} />);
     fireEvent.click(pathLink(r.container), { ctrlKey: true });
     await waitFor(() => expect(openCalls()).toEqual([['app:openLocalPath', path, 'with']]));
+    r.unmount();
+  });
+
+  it('offers default-app and containing-folder actions on right-click', async () => {
+    const r = render(<MarkdownBlocks text={`见 ${path}。`} />);
+    fireEvent.contextMenu(pathLink(r.container), { clientX: 40, clientY: 40 });
+    expect(screen.getByRole('menu', { name: 'Link actions' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open with default app' }));
+    await waitFor(() => expect(openCalls()).toEqual([['app:openLocalPath', path, 'default']]));
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.contextMenu(pathLink(r.container), { clientX: 40, clientY: 40 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open containing folder' }));
+    await waitFor(() =>
+      expect(openCalls()).toEqual([
+        ['app:openLocalPath', path, 'default'],
+        ['app:openLocalPath', path, 'folder'],
+      ]),
+    );
+    r.unmount();
+  });
+
+  it('offers system actions on a right-clicked file reference', async () => {
+    const r = render(<MarkdownBlocks text="见 /home/shark/out/a.md:12 这一行。" sessionId="s1" />);
+    const viewerLink = [...r.container.querySelectorAll('button')].find((button) =>
+      button.textContent?.includes('/home/shark/out/a.md'),
+    );
+    expect(viewerLink).toBeTruthy();
+    fireEvent.contextMenu(viewerLink!, { clientX: 40, clientY: 40 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open with default app' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('sessions:openPath', 's1', '/home/shark/out/a.md', false));
+    r.unmount();
+  });
+
+  it('opens a right-clicked URL in the system browser', async () => {
+    const r = render(<MarkdownBlocks text="见 https://example.com/a.png" />);
+    fireEvent.contextMenu(r.container.querySelector('a')!, { clientX: 40, clientY: 40 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open with default app' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('app:openExternal', 'https://example.com/a.png'));
     r.unmount();
   });
 

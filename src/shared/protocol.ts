@@ -1474,8 +1474,8 @@ export interface Api {
   /** Download the newest installer and start it (Windows quits the app for it); progress arrives as `update:progress`. */
   'update:install'(): void;
   'app:revealPath'(target: string, reveal?: boolean): void;
-  /** Open a local path named in a reply: its folder, or the system's open-with dialog. */
-  'app:openLocalPath'(path: string, mode: 'folder' | 'with'): void;
+  /** Open a local path named in a reply: its folder, its default app, or the system's open-with dialog. */
+  'app:openLocalPath'(path: string, mode: 'folder' | 'default' | 'with'): void;
   /** Native folder picker (the only way the renderer can name an arbitrary folder). */
   'app:pickFolder'(title?: string): string | null;
   /** Native file picker for knowledge-base sources; empty when cancelled. */

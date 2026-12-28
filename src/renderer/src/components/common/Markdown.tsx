@@ -10,6 +10,7 @@ import 'katex/dist/katex.min.css';
 import 'streamdown/styles.css';
 import { CheckIcon, ChevronRightIcon, CopyIcon } from 'lucide-react';
 import { ConversationLink } from './ConversationLink';
+import { MarkdownLinkMenu, useMarkdownLinkMenu } from './MarkdownLinkMenu';
 import { call } from '@/lib/api';
 import { createAnimateTimeline } from '@/lib/animate-timeline';
 import { escapeHtml, highlight, langOfFence } from '@/lib/highlight';
@@ -492,13 +493,27 @@ function useMarkdownComponents(sessionId?: string) {
 export const Markdown = memo(function Markdown({ text, className, children, animate, sessionId }: MarkdownProps) {
   const markdownComponents = useMarkdownComponents(sessionId);
   const { html, ref } = useMarkdownSnapshot(text, animate, sessionId, !children);
+  const linkMenu = useMarkdownLinkMenu(sessionId);
   if (html !== null)
-    return <div className={cn('prose-chat', className)} data-md-snapshot dangerouslySetInnerHTML={{ __html: html }} />;
+    return (
+      <>
+        <div
+          className={cn('prose-chat', className)}
+          data-md-snapshot
+          dangerouslySetInnerHTML={{ __html: html }}
+          onContextMenu={linkMenu.onContextMenu}
+        />
+        <MarkdownLinkMenu menu={linkMenu.menu} onClose={linkMenu.close} />
+      </>
+    );
   return (
-    <div ref={ref} className={cn('prose-chat', className)}>
-      <MarkdownBody text={text} components={markdownComponents} animate={animate} />
-      {children}
-    </div>
+    <>
+      <div ref={ref} className={cn('prose-chat', className)} onContextMenu={linkMenu.onContextMenu}>
+        <MarkdownBody text={text} components={markdownComponents} animate={animate} />
+        {children}
+      </div>
+      <MarkdownLinkMenu menu={linkMenu.menu} onClose={linkMenu.close} />
+    </>
   );
 });
 
@@ -574,14 +589,28 @@ export const MarkdownBlocks = memo(function MarkdownBlocks({
   const streamed = useSlowStreamText(shown, linkReferences, MARKDOWN_LINK_DEFINITION_RENDER_MS);
   const blocks = useMarkdownBlocks(streamed);
   const last = blocks.length - 1;
+  const linkMenu = useMarkdownLinkMenu(sessionId);
   if (html !== null)
-    return <div className={cn('prose-chat', className)} data-md-snapshot dangerouslySetInnerHTML={{ __html: html }} />;
+    return (
+      <>
+        <div
+          className={cn('prose-chat', className)}
+          data-md-snapshot
+          dangerouslySetInnerHTML={{ __html: html }}
+          onContextMenu={linkMenu.onContextMenu}
+        />
+        <MarkdownLinkMenu menu={linkMenu.menu} onClose={linkMenu.close} />
+      </>
+    );
   return (
-    <div ref={ref} className={cn('prose-chat', className)}>
-      {blocks.map((block, i) => (
-        <MarkdownBody key={i} text={block} components={markdownComponents} animate={live && i === last} />
-      ))}
-      {children}
-    </div>
+    <>
+      <div ref={ref} className={cn('prose-chat', className)} onContextMenu={linkMenu.onContextMenu}>
+        {blocks.map((block, i) => (
+          <MarkdownBody key={i} text={block} components={markdownComponents} animate={live && i === last} />
+        ))}
+        {children}
+      </div>
+      <MarkdownLinkMenu menu={linkMenu.menu} onClose={linkMenu.close} />
+    </>
   );
 });

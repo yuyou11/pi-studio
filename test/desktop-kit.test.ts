@@ -753,6 +753,15 @@ describe('Chat sessions', () => {
   });
 });
 
+describe('Present files tool', () => {
+  it('does not cap how many files one call may present', () => {
+    const kit = load({ present: () => {} });
+    const tool = kit.registered.get('pidesk_present_files')!;
+    const files = (tool.parameters as { properties: { files: { maxItems?: number } } }).properties.files;
+    expect(files.maxItems).toBeUndefined();
+  });
+});
+
 describe('Read-only command classification', () => {
   it.each([
     'git status',

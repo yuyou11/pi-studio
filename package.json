@@ -1,6 +1,6 @@
 {
   "name": "pi-studio",
-  "version": "1.0.4-rc6",
+  "version": "1.0.4-rc7",
   "private": true,
   "description": "Claude-desktop style agent app built on the pi coding agent SDK",
   "desktopName": "pi-studio",
