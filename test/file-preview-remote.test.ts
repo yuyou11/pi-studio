@@ -56,7 +56,6 @@ describe('remote previews', () => {
         return {
           kind: 'image',
           revision: 'r1',
-          sizeBytes: 99,
           mimeType: null,
           inlineSrc: null,
           problem: {
@@ -71,6 +70,7 @@ describe('remote previews', () => {
     const open = calls.find((call) => call.channel === 'sessions:previewOpen');
     expect(open?.args).toEqual([meta.id, 'big.png', { maxInlineBytes: PREVIEW_INLINE_MAX_BYTES }]);
     expect(calls.some((call) => call.channel === 'preview:stream')).toBe(false);
+    expect(calls.some((call) => call.channel === 'preview:localStream')).toBe(false);
     expect(getApp().sessions[meta.id].fileDetail?.problem).toEqual({
       kind: 'tooLarge',
       limit: { limit: PREVIEW_INLINE_MAX_BYTES, unit: 'bytes', actual: 99_000_000 },
@@ -83,7 +83,6 @@ describe('remote previews', () => {
         return {
           kind: 'media',
           revision: 'r2',
-          sizeBytes: 10,
           mediaKind: 'audio',
           mimeType: 'audio/mpeg',
           inlineSrc: 'data:audio/mpeg;base64,AAAA',
@@ -93,6 +92,7 @@ describe('remote previews', () => {
     };
     await openFileRef('clip.mp3');
     expect(calls.some((call) => call.channel === 'preview:stream')).toBe(false);
+    expect(calls.some((call) => call.channel === 'preview:localStream')).toBe(false);
     expect(getApp().sessions[meta.id].fileDetail?.media).toEqual({
       kind: 'audio',
       src: 'data:audio/mpeg;base64,AAAA',

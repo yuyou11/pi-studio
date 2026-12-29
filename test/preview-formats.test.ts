@@ -11,11 +11,13 @@ import {
   PREVIEW_XLSX_MAX_COLS,
   PREVIEW_XLSX_MAX_ROWS,
   PREVIEW_XLSX_MAX_SHEETS,
+  PREVIEW_XLSX_MAX_SHEET_NAME_CHARS,
   stripPreviewProblem,
 } from '../src/shared/preview';
+import { SafeCMapReaderFactory, SafeStandardFontDataFactory, pdfjsAssetUrls } from '../src/agent/pdfjs-env';
 import { checkZipBudget, ZipBudgetError } from '../src/agent/previews/zip-budget';
-import { parseDocx, truncateDocxHtml } from '../src/agent/previews/docx';
-import { parseXlsx } from '../src/agent/previews/xlsx';
+import { parseDocx, sanitizeDocxHtml, truncateDocxHtml } from '../src/agent/previews/docx';
+import { buildXlsxChunk, parseXlsx } from '../src/agent/previews/xlsx';
 import { PreviewService } from '../src/agent/previews/service';
 import { makePdf } from './helpers/pdf';
 import { makeDocx, makeTestZip, makeXlsx, makeZipBomb } from './helpers/zip';
@@ -29,11 +31,40 @@ afterAll(() => {
 });
 
 describe('ZIP preflight', () => {
-  it('accepts a small ordinary archive and reads no entries during preflight', () => {
+  it('accepts a small ordinary archive after verifying its actual expansion', () => {
     const zip = makeTestZip([{ name: 'a.txt', data: 'hello', deflate: true }]);
     const budget = checkZipBudget(zip, { maxUncompressedBytes: 1024 * 1024 });
     expect(budget.entryCount).toBe(1);
     expect(budget.entries.get('a.txt')?.size).toBe(5);
+  });
+
+  it('rejects an entry whose actual expansion differs from its declared size without inflating the bomb', () => {
+    const zip = makeTestZip([{ name: 'huge.xml', data: Buffer.alloc(2 * 1024 * 1024, 97), deflate: true }]);
+    const central = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    // Declare only 100 bytes in both headers while the deflate stream expands to 2 MiB.
+    zip.writeUInt32LE(100, central + 24);
+    zip.writeUInt32LE(100, 22);
+    let code = '';
+    try {
+      checkZipBudget(zip, { maxUncompressedBytes: 128 * 1024 * 1024 });
+    } catch (err) {
+      code = (err as ZipBudgetError).code;
+    }
+    expect(code).toBe('corrupt');
+  });
+
+  it('rejects a local header that differs from the central directory', () => {
+    const zip = makeTestZip([{ name: 'a.txt', data: 'hello' }]);
+    zip.writeUInt16LE(8, 8);
+    expect(() => checkZipBudget(zip, { maxUncompressedBytes: 1024 })).toThrow(ZipBudgetError);
+  });
+
+  it('rejects stored entries whose compressed and declared sizes differ', () => {
+    const zip = makeTestZip([{ name: 'a.txt', data: 'hello' }]);
+    const central = zip.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    zip.writeUInt32LE(4, central + 24);
+    zip.writeUInt32LE(4, 22);
+    expect(() => checkZipBudget(zip, { maxUncompressedBytes: 1024 })).toThrow(ZipBudgetError);
   });
 
   it('rejects a fake central directory declaring an enormous uncompressed entry', () => {
@@ -113,6 +144,35 @@ describe('DOCX preview', () => {
     if (!result.ok) return;
     expect(result.truncated).toBe(true);
     expect(Buffer.byteLength(result.html, 'utf8')).toBeLessThanOrEqual(PREVIEW_DOCX_MAX_HTML_BYTES);
+
+    const capped = await parseDocx(makeDocx(['x'.repeat(60), 'y'.repeat(60)]), 100);
+    expect(capped).toMatchObject({ ok: true, truncated: true });
+    if (!capped.ok) return;
+    expect(Buffer.byteLength(capped.html, 'utf8')).toBeLessThanOrEqual(100);
+    expect(await parseDocx(makeDocx(['x'.repeat(500)]), 100)).toMatchObject({
+      ok: false,
+      problem: { kind: 'outputTooLarge', limit: { limit: 100, unit: 'bytes' } },
+    });
+  });
+
+  it('strips links, empty images, scripts and event handlers from mammoth HTML', async () => {
+    const html = sanitizeDocxHtml(
+      '<p><a href="javascript:alert(1)" target="_blank">click</a><img src="" onerror="alert(1)"><img src="data:image/png;base64,AAAA" onerror="alert(1)"><span onclick="alert(1)">t</span></p><script>alert(1)</script>',
+    );
+    expect(html).not.toContain('href=');
+    expect(html).not.toContain('target=');
+    expect(html).not.toContain('javascript:');
+    expect(html).not.toContain('onerror');
+    expect(html).not.toContain('onclick');
+    expect(html).not.toContain('<script');
+    expect(html).toContain('<a>click</a>');
+    expect(html).toContain('<img src="data:image/png;base64,AAAA">');
+    expect(html).not.toContain('src=""');
+    const parsed = await parseDocx(makeDocx(['<script>alert(1)</script>']));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    expect(parsed.html).not.toContain('<script');
+    expect(parsed.html).toContain('&lt;script&gt;');
   });
 });
 
@@ -159,6 +219,39 @@ describe('XLSX preview', () => {
     expect(result.sheets.at(-1)?.name).toBe(`S${PREVIEW_XLSX_MAX_SHEETS}`);
     expect(result.truncated).toBe(true);
     expect(result.cellsTruncated).toBe(false);
+    expect(result.sheetsTruncated).toBe(true);
+    expect(result.sheets.every((sheet) => sheet.sheetsTruncated)).toBe(true);
+    const small = await parseXlsx(makeXlsx([{ name: 'S1', rows: [[1]] }]));
+    expect(small).toMatchObject({ ok: true, sheetsTruncated: false });
+    if (!small.ok) return;
+    expect(small.sheets[0].sheetsTruncated).toBe(false);
+  });
+
+  it('truncates sheet names to the shared limit', async () => {
+    const longName = 'x'.repeat(PREVIEW_XLSX_MAX_SHEET_NAME_CHARS + 20);
+    const result = await parseXlsx(makeXlsx([{ name: longName, rows: [[1]] }]));
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.sheets[0].name).toHaveLength(PREVIEW_XLSX_MAX_SHEET_NAME_CHARS);
+    expect(result.sheets[0].name).toBe(longName.slice(0, PREVIEW_XLSX_MAX_SHEET_NAME_CHARS));
+  });
+
+  it('builds bounded chunks and reports overflow when a row cannot fit the budget', async () => {
+    const parsed = await parseXlsx(
+      makeXlsx([{ name: 'S1', rows: Array.from({ length: 20 }, (_, i) => ['x'.repeat(100), i]) }]),
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const limit = 600;
+    const built = buildXlsxChunk(parsed.rowsBySheet, 0, 0, limit);
+    expect(built.overflow).toBe(false);
+    expect(built.chunk.rows.length).toBeGreaterThan(0);
+    expect(Buffer.byteLength(JSON.stringify(built.chunk), 'utf8')).toBeLessThanOrEqual(limit);
+    expect(built.chunk.done).toBe(false);
+    const next = buildXlsxChunk(parsed.rowsBySheet, 0, built.chunk.nextRow, limit);
+    expect(next.chunk.startRow).toBe(built.chunk.nextRow);
+    const overflow = buildXlsxChunk(parsed.rowsBySheet, 0, 0, 50);
+    expect(overflow.overflow).toBe(true);
   });
 
   it('truncates rows and columns per sheet and maps hostile packages', async () => {
@@ -269,5 +362,17 @@ describe('PDF preview and service limits', () => {
       limit: { limit: 10, unit: 'bytes' },
     });
     expect(PREVIEW_RESPONSE_MAX_BYTES).toBe(24 * 1024 * 1024);
+  });
+
+  it('rejects traversal-style CMap and standard-font names', async () => {
+    const assets = pdfjsAssetUrls();
+    const cmaps = new SafeCMapReaderFactory({ baseUrl: assets.cMapUrl, isCompressed: true });
+    const fonts = new SafeStandardFontDataFactory({ baseUrl: assets.standardFontDataUrl });
+    await expect(cmaps.fetch({ name: '../pdf' })).rejects.toThrow(/Invalid CMap name/);
+    await expect(cmaps.fetch({ name: '..\\pdf' })).rejects.toThrow(/Invalid CMap name/);
+    await expect(fonts.fetch({ filename: '../LiberationSans-Regular.ttf' })).rejects.toThrow(/Invalid standard font/);
+    await expect(fonts.fetch({ filename: 'a/b.ttf' })).rejects.toThrow(/Invalid standard font/);
+    expect((await cmaps.fetch({ name: 'V' })).cMapData.byteLength).toBeGreaterThan(0);
+    expect((await fonts.fetch({ filename: 'LiberationSans-Regular.ttf' })).byteLength).toBeGreaterThan(0);
   });
 });

@@ -1,4 +1,5 @@
 // Shared pdf.js environment helpers: worker module URL, bundled cmaps/fonts and Node canvas globals.
+import fs from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -43,6 +44,52 @@ export interface PdfjsAssetUrls {
   cMapUrl: string;
   standardFontDataUrl: string;
   wasmUrl: string;
+}
+
+/**
+ * pdf.js's default Node factories concatenate a PDF-supplied CMap name / standard font filename
+ * onto the bundled asset URL without checking it, so a hostile PDF could request `../../…`.
+ * These factories serve only files directly inside the pre-resolved bundled directories and
+ * reject names outside a conservative filename charset. (Standard font files include an
+ * extension such as `.ttf`/`.pfb`, so that factory allows one safe `.suffix` segment.)
+ */
+const CMAP_NAME = /^[A-Za-z0-9_-]+$/;
+const STANDARD_FONT_NAME = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)?$/;
+
+async function readBundledAsset(baseUrl: string | null, file: string): Promise<Uint8Array> {
+  if (!baseUrl) throw new Error('Ensure that the asset base URL is provided.');
+  const buffer = await fs.readFile(path.join(baseUrl, file));
+  return new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+}
+
+export class SafeCMapReaderFactory {
+  readonly baseUrl: string | null;
+  readonly isCompressed: boolean;
+
+  constructor({ baseUrl = null, isCompressed = true }: { baseUrl?: string | null; isCompressed?: boolean } = {}) {
+    this.baseUrl = baseUrl;
+    this.isCompressed = isCompressed;
+  }
+
+  async fetch({ name }: { name: string }): Promise<{ cMapData: Uint8Array; isCompressed: boolean }> {
+    if (!name || !CMAP_NAME.test(name)) throw new Error('Invalid CMap name.');
+    const file = `${name}${this.isCompressed ? '.bcmap' : ''}`;
+    const cMapData = await readBundledAsset(this.baseUrl, file);
+    return { cMapData, isCompressed: this.isCompressed };
+  }
+}
+
+export class SafeStandardFontDataFactory {
+  readonly baseUrl: string | null;
+
+  constructor({ baseUrl = null }: { baseUrl?: string | null } = {}) {
+    this.baseUrl = baseUrl;
+  }
+
+  async fetch({ filename }: { filename: string }): Promise<Uint8Array> {
+    if (!filename || !STANDARD_FONT_NAME.test(filename)) throw new Error('Invalid standard font filename.');
+    return readBundledAsset(this.baseUrl, filename);
+  }
 }
 
 /** Filesystem paths for pdf.js's bundled CMap and standard font resources (read by Node fs). */

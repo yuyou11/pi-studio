@@ -45,7 +45,8 @@ const { FileBody } = await import('../src/renderer/src/components/workspace/File
 const { PdfViewer, PreviewProblemNotice } = await import('../src/renderer/src/components/workspace/DocumentPreview');
 const { TooltipProvider } = await import('../src/renderer/src/components/ui/tooltip');
 const { translate } = await import('../src/shared/i18n');
-const { previewProblemMessage } = await import('../src/renderer/src/lib/preview');
+const { formatPreviewLimit, previewProblemMessage } = await import('../src/renderer/src/lib/preview');
+const { setActiveLocale } = await import('../src/shared/i18n/runtime');
 const { PREVIEW_PDF_MAX_PAGES } = await import('../src/shared/preview');
 
 const session = { meta: { id: 's1', kind: 'code' } } as SessionView;
@@ -285,9 +286,11 @@ describe('DOCX preview', () => {
     const frame = screen.getByTitle('report.docx');
     expect(frame.tagName).toBe('IFRAME');
     expect(frame.getAttribute('sandbox')).toBe('');
+    expect(frame.getAttribute('csp')).toBe("default-src 'none'; img-src data:; style-src 'unsafe-inline'");
     const srcDoc = frame.getAttribute('srcdoc') ?? '';
     expect(srcDoc).toContain('<h1>Title</h1>');
     expect(srcDoc).toContain('<style>');
+    expect(srcDoc).not.toMatch(/@import|url\(/i);
     expect(srcDoc.toLowerCase()).not.toContain('<script');
     expect(screen.getByText('Only the beginning of this document is shown')).toBeTruthy();
     expect(screen.getByText('Some embedded images were omitted')).toBeTruthy();
@@ -332,9 +335,24 @@ describe('XLSX preview', () => {
           kind: 'xlsx',
           docId: 'xlsx1',
           sheets: [
-            { name: 'First', rows: 3, cols: 2, rowsTruncated: false, colsTruncated: false },
-            { name: 'Second', rows: 1, cols: 1, rowsTruncated: false, colsTruncated: false },
+            {
+              name: 'First',
+              rows: 3,
+              cols: 2,
+              rowsTruncated: false,
+              colsTruncated: false,
+              sheetsTruncated: false,
+            },
+            {
+              name: 'Second',
+              rows: 1,
+              cols: 1,
+              rowsTruncated: false,
+              colsTruncated: false,
+              sheetsTruncated: false,
+            },
           ],
+          sheetsTruncated: false,
           chunk: {
             sheet: 0,
             startRow: 0,
@@ -382,7 +400,17 @@ describe('XLSX preview', () => {
         document: {
           kind: 'xlsx',
           docId: 'empty',
-          sheets: [{ name: 'Empty', rows: 0, cols: 0, rowsTruncated: false, colsTruncated: false }],
+          sheets: [
+            {
+              name: 'Empty',
+              rows: 0,
+              cols: 0,
+              rowsTruncated: false,
+              colsTruncated: false,
+              sheetsTruncated: false,
+            },
+          ],
+          sheetsTruncated: false,
           chunk: { sheet: 0, startRow: 0, nextRow: 0, rows: [], done: true },
           truncated: false,
           cellsTruncated: false,
@@ -392,18 +420,20 @@ describe('XLSX preview', () => {
     expect(screen.getByText('This sheet is empty')).toBeTruthy();
   });
 
-  it('shows sheet-count, row, column and cell truncation hints', () => {
+  it('shows sheet-count, row, column and cell truncation hints from explicit flags', () => {
     const sheets = Array.from({ length: 20 }, (_, index) => ({
       name: `Sheet${index + 1}`,
       rows: 1,
       cols: 1,
       rowsTruncated: false,
       colsTruncated: false,
+      sheetsTruncated: true,
     }));
     const document = {
       kind: 'xlsx' as const,
       docId: 'hints',
       sheets,
+      sheetsTruncated: true,
       chunk: { sheet: 0, startRow: 0, nextRow: 1, rows: [[{ t: 's' as const, v: 'x' }]], done: true },
       truncated: true,
       cellsTruncated: false,
@@ -420,6 +450,7 @@ describe('XLSX preview', () => {
           ...document,
           docId: 'cells',
           sheets: [sheets[0]],
+          sheetsTruncated: false,
           cellsTruncated: true,
         },
       }),
@@ -435,12 +466,89 @@ describe('XLSX preview', () => {
           ...document,
           docId: 'limits',
           sheets: [{ ...sheets[0], rowsTruncated: true, colsTruncated: true }],
+          sheetsTruncated: false,
         },
       }),
     );
-    expect(screen.getByText('Only the first 2000 rows are shown')).toBeTruthy();
+    expect(screen.getByText('Only the first 2,000 rows are shown')).toBeTruthy();
     expect(screen.getByText('Only the first 200 columns are shown')).toBeTruthy();
     expect(screen.queryByText('Only the first 20 sheets are shown')).toBeNull();
+  });
+
+  it('hides the sheet-count hint when only cells or rows are truncated', () => {
+    const view = renderBody(
+      file({
+        path: 'only-cells.xlsx',
+        document: {
+          kind: 'xlsx',
+          docId: 'only-cells',
+          sheets: [
+            { name: 'One', rows: 1, cols: 1, rowsTruncated: false, colsTruncated: false, sheetsTruncated: false },
+          ],
+          sheetsTruncated: false,
+          chunk: { sheet: 0, startRow: 0, nextRow: 1, rows: [[{ t: 's', v: 'x' }]], done: true },
+          truncated: true,
+          cellsTruncated: true,
+        },
+      }),
+    );
+    expect(screen.getByText('Reached the 200,000 cell limit')).toBeTruthy();
+    expect(screen.queryByText('Only the first 20 sheets are shown')).toBeNull();
+    view.unmount();
+  });
+
+  it('keeps the selected sheet across a reopened handle and falls back to sheet 0 when missing', async () => {
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'sessions:previewSheet') {
+        const docId = String(args[1]);
+        const sheet = Number(args[2]);
+        const text = docId === 'd1' ? 'selected' : docId === 'd2' ? 'reopened-sheet' : 'fallback-sheet';
+        return {
+          ok: true,
+          chunk: { sheet, startRow: 0, nextRow: 1, rows: [[{ t: 's', v: text }]], done: true },
+        };
+      }
+      throw new Error(`Unexpected ${channel}`);
+    });
+    const sheets = [
+      { name: 'One', rows: 1, cols: 1, rowsTruncated: false, colsTruncated: false, sheetsTruncated: false },
+      { name: 'Two', rows: 1, cols: 1, rowsTruncated: false, colsTruncated: false, sheetsTruncated: false },
+    ];
+    const document = (docId: string, list = sheets) => ({
+      kind: 'xlsx' as const,
+      docId,
+      sheets: list,
+      sheetsTruncated: false,
+      chunk: {
+        sheet: 0,
+        startRow: 0,
+        nextRow: 1,
+        rows: [[{ t: 's' as const, v: 'first' }]],
+        done: true,
+      },
+      truncated: false,
+      cellsTruncated: false,
+    });
+    const view = renderBody(file({ path: 'reopen.xlsx', document: document('d1') }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sheet' }), { target: { value: '1' } });
+    expect(await screen.findByText('selected')).toBeTruthy();
+
+    view.rerender(
+      <TooltipProvider>
+        <FileBody s={session} d={file({ path: 'reopen.xlsx', document: document('d2') })} source={false} />
+      </TooltipProvider>,
+    );
+    expect(await screen.findByText('reopened-sheet')).toBeTruthy();
+    expect(invoke).toHaveBeenCalledWith('sessions:previewSheet', 's1', 'd2', 1, 0);
+
+    view.rerender(
+      <TooltipProvider>
+        <FileBody s={session} d={file({ path: 'reopen.xlsx', document: document('d3', [sheets[0]]) })} source={false} />
+      </TooltipProvider>,
+    );
+    expect(await screen.findByText('fallback-sheet')).toBeTruthy();
+    expect((screen.getByRole('combobox', { name: 'Sheet' }) as HTMLSelectElement).value).toBe('0');
+    expect(invoke).toHaveBeenCalledWith('sessions:previewSheet', 's1', 'd3', 0, 0);
   });
 
   it('shows a sheet load failure with a retry action', async () => {
@@ -463,9 +571,24 @@ describe('XLSX preview', () => {
           kind: 'xlsx',
           docId: 'retry-xlsx',
           sheets: [
-            { name: 'One', rows: 1, cols: 1, rowsTruncated: false, colsTruncated: false },
-            { name: 'Two', rows: 1, cols: 1, rowsTruncated: false, colsTruncated: false },
+            {
+              name: 'One',
+              rows: 1,
+              cols: 1,
+              rowsTruncated: false,
+              colsTruncated: false,
+              sheetsTruncated: false,
+            },
+            {
+              name: 'Two',
+              rows: 1,
+              cols: 1,
+              rowsTruncated: false,
+              colsTruncated: false,
+              sheetsTruncated: false,
+            },
           ],
+          sheetsTruncated: false,
           chunk: { sheet: 0, startRow: 0, nextRow: 1, rows: [[{ t: 's', v: 'first' }]], done: true },
           truncated: false,
           cellsTruncated: false,
@@ -511,6 +634,21 @@ describe('preview problems', () => {
   ] as Array<[PreviewProblem, string]>)('never exposes the actual size %j', (problem, actual) => {
     const view = renderBody(file({ path: 'problem.bin', problem }));
     expect(view.container.textContent).not.toContain(actual);
+  });
+
+  it('formats row, column, cell and pixel limits with thousands separators', () => {
+    try {
+      setActiveLocale('zh');
+      expect(formatPreviewLimit({ limit: 2000, unit: 'rows' })).toBe('2,000');
+      expect(formatPreviewLimit({ limit: 200, unit: 'cols' })).toBe('200');
+      expect(formatPreviewLimit({ limit: 200_000, unit: 'cells' })).toBe('200,000');
+      expect(formatPreviewLimit({ limit: 40_000_000, unit: 'pixels' })).toBe('40,000,000');
+      setActiveLocale('en');
+      expect(formatPreviewLimit({ limit: 2000, unit: 'rows' })).toBe('2,000');
+      expect(formatPreviewLimit({ limit: 40_000_000, unit: 'pixels' })).toBe('40,000,000');
+    } finally {
+      setActiveLocale('en');
+    }
   });
 
   it('uses remote wording for too-large files and localizes limits in Chinese', () => {

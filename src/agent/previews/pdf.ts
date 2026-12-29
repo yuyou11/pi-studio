@@ -1,7 +1,8 @@
 // PDF preview worker side: open documents with pdf.js and rasterize one page at a time,
 // preferring PNG under 2 MiB and falling back to JPEG under the 4 MiB page cap.
-import fs from 'node:fs';
 import {
+  PREVIEW_DOC_MAX_HANDLES,
+  PREVIEW_DOC_TTL_MS,
   PREVIEW_PDF_MAX_BYTES,
   PREVIEW_PDF_MAX_PAGES,
   PREVIEW_PDF_PAGE_JPEG_FALLBACK_QUALITY,
@@ -9,20 +10,29 @@ import {
   PREVIEW_PDF_PAGE_MAX_BYTES,
   PREVIEW_PDF_PAGE_MAX_EDGE,
   PREVIEW_PDF_PAGE_PNG_MAX_BYTES,
+  type PreviewFileIdentity,
 } from '@shared/preview';
-import { ensurePdfjsGlobals, pdfjsAssetUrls, pdfjsWorkerUrl, quietPdfjs } from '../pdfjs-env';
+import {
+  SafeCMapReaderFactory,
+  SafeStandardFontDataFactory,
+  ensurePdfjsGlobals,
+  pdfjsAssetUrls,
+  pdfjsWorkerUrl,
+  quietPdfjs,
+} from '../pdfjs-env';
 import { PreviewOperationError } from './errors';
+import { readVerifiedBuffer, verifyFileIdentity } from './identity';
 
 interface LoadedPdf {
   doc: any;
   loadingTask: any;
   pageCount: number;
   truncated: boolean;
-  path: string;
+  identity: PreviewFileIdentity;
+  lastUsed: number;
 }
 
 const JPEG_QUALITIES = [PREVIEW_PDF_PAGE_JPEG_QUALITY, PREVIEW_PDF_PAGE_JPEG_FALLBACK_QUALITY, 60, 45, 30, 20];
-const MAX_DOCUMENTS = 8;
 
 function isPasswordError(err: unknown): boolean {
   const e = err as { name?: string; message?: string; code?: number } | null;
@@ -32,47 +42,66 @@ function isPasswordError(err: unknown): boolean {
 export class PdfDocuments {
   private readonly docs = new Map<string, LoadedPdf>();
   private activeRender: { cancel(): void } | null = null;
+  private readonly now: () => number;
+  private readonly maxHandles: number;
+  private readonly ttlMs: number;
+
+  constructor(options: { now?: () => number; maxHandles?: number; ttlMs?: number } = {}) {
+    this.now = options.now ?? (() => Date.now());
+    this.maxHandles = options.maxHandles ?? PREVIEW_DOC_MAX_HANDLES;
+    this.ttlMs = options.ttlMs ?? PREVIEW_DOC_TTL_MS;
+  }
 
   private touch(key: string) {
     const loaded = this.docs.get(key);
     if (!loaded) return;
+    loaded.lastUsed = this.now();
     this.docs.delete(key);
     this.docs.set(key, loaded);
   }
 
-  private async evictIfNeeded() {
-    while (this.docs.size > MAX_DOCUMENTS) {
+  private async evictExpired() {
+    const now = this.now();
+    for (const [key, doc] of this.docs) {
+      if (now - doc.lastUsed > this.ttlMs) await this.close(key);
+    }
+    while (this.docs.size > this.maxHandles) {
       const oldest = this.docs.keys().next().value as string | undefined;
       if (oldest === undefined) break;
       await this.close(oldest);
     }
   }
 
-  async open(docKey: string, filePath: string): Promise<{ pageCount: number; truncated: boolean }> {
+  async open(docKey: string, identity: PreviewFileIdentity): Promise<{ pageCount: number; truncated: boolean }> {
     const existing = this.docs.get(docKey);
     if (existing) {
+      if (
+        existing.identity.realPath !== identity.realPath ||
+        existing.identity.dev !== identity.dev ||
+        existing.identity.ino !== identity.ino ||
+        existing.identity.size !== identity.size
+      ) {
+        throw new PreviewOperationError('corrupt', 'PDF identity changed');
+      }
+      // Re-check on every page render: after a worker restart or file swap the path must still
+      // be the same regular file with the same dev/ino/size.
+      await verifyFileIdentity(identity);
       this.touch(docKey);
       return { pageCount: existing.pageCount, truncated: existing.truncated };
     }
-    let stat: fs.Stats;
+    let buffer: Buffer;
     try {
-      stat = await fs.promises.stat(filePath);
-    } catch {
-      throw new PreviewOperationError('corrupt', 'PDF file is missing');
+      buffer = await readVerifiedBuffer(identity, PREVIEW_PDF_MAX_BYTES);
+    } catch (err) {
+      if (err instanceof PreviewOperationError) throw err;
+      throw new PreviewOperationError('corrupt', 'Cannot read PDF');
     }
-    if (!stat.isFile()) throw new PreviewOperationError('corrupt', 'Not a file');
-    if (stat.size > PREVIEW_PDF_MAX_BYTES) throw new PreviewOperationError('tooLarge', 'PDF is too large');
     await ensurePdfjsGlobals();
     const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
     const workerUrl = pdfjsWorkerUrl();
     if (workerUrl) pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-    let data: Uint8Array;
-    try {
-      data = new Uint8Array(await fs.promises.readFile(filePath));
-    } catch {
-      throw new PreviewOperationError('corrupt', 'Cannot read PDF');
-    }
-    if (data.byteLength > PREVIEW_PDF_MAX_BYTES) throw new PreviewOperationError('tooLarge', 'PDF is too large');
+    // Byte view over the already-read Buffer: pdf.js accepts Uint8Array, so avoid another copy.
+    const data = new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength);
     const assets = pdfjsAssetUrls();
     let loadingTask: any;
     try {
@@ -82,6 +111,8 @@ export class PdfDocuments {
         cMapPacked: true,
         standardFontDataUrl: assets.standardFontDataUrl,
         wasmUrl: assets.wasmUrl,
+        CMapReaderFactory: SafeCMapReaderFactory,
+        StandardFontDataFactory: SafeStandardFontDataFactory,
         isEvalSupported: false,
         useSystemFonts: false,
       });
@@ -94,9 +125,16 @@ export class PdfDocuments {
       const actualPages = Number(doc.numPages);
       const pageCount = Math.min(Number.isFinite(actualPages) ? actualPages : 0, PREVIEW_PDF_MAX_PAGES);
       const truncated = actualPages > PREVIEW_PDF_MAX_PAGES;
-      const loaded: LoadedPdf = { doc, loadingTask, pageCount, truncated, path: filePath };
+      const loaded: LoadedPdf = {
+        doc,
+        loadingTask,
+        pageCount,
+        truncated,
+        identity: { ...identity },
+        lastUsed: this.now(),
+      };
       this.docs.set(docKey, loaded);
-      await this.evictIfNeeded();
+      await this.evictExpired();
       return { pageCount, truncated };
     } catch (err) {
       await loadingTask?.destroy?.().catch(() => {});
@@ -107,7 +145,7 @@ export class PdfDocuments {
 
   async renderPage(
     docKey: string,
-    filePath: string,
+    identity: PreviewFileIdentity,
     pageNumber: number,
   ): Promise<{
     page: number;
@@ -115,7 +153,7 @@ export class PdfDocuments {
     height: number;
     image: string;
   }> {
-    await this.open(docKey, filePath);
+    await this.open(docKey, identity);
     const loaded = this.docs.get(docKey)!;
     if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > loaded.pageCount)
       throw new PreviewOperationError('invalid-page', 'Page out of range');

@@ -1,10 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import {
+  PREVIEW_DOC_MAX_HANDLES,
+  PREVIEW_IMAGE_HEADER_MAX_BYTES,
   PREVIEW_INLINE_MAX_BYTES,
+  PREVIEW_LOCAL_CONFIRM_MAX,
+  PREVIEW_LOCAL_CONFIRM_TTL_MS,
   PREVIEW_RESPONSE_MAX_BYTES,
   PREVIEW_SCHEME,
   PREVIEW_TEXT_MAX_BYTES,
+  PREVIEW_XLSX_MAX_SHEET_NAME_CHARS,
   imageDimensions,
+  looksLikeMedia,
   previewKindOf,
   previewStreamUrl,
   sniffImageMime,
@@ -80,10 +86,22 @@ describe('shared preview helpers', () => {
     expect(PREVIEW_RESPONSE_MAX_BYTES).toBe(24 * 1024 * 1024);
     expect(PREVIEW_INLINE_MAX_BYTES).toBe(12 * 1024 * 1024);
     expect(PREVIEW_TEXT_MAX_BYTES).toBe(20 * 1024 * 1024);
+    expect(PREVIEW_DOC_MAX_HANDLES).toBe(8);
+    expect(PREVIEW_IMAGE_HEADER_MAX_BYTES).toBe(1024 * 1024);
+    expect(PREVIEW_LOCAL_CONFIRM_MAX).toBe(32);
+    expect(PREVIEW_LOCAL_CONFIRM_TTL_MS).toBe(30 * 60 * 1000);
+    expect(PREVIEW_XLSX_MAX_SHEET_NAME_CHARS).toBe(255);
     expect(previewStreamUrl('abc')).toBe(`${PREVIEW_SCHEME}://stream/abc`);
     expect(stripPreviewProblem({ kind: 'tooLarge', limit: { limit: 5, unit: 'bytes', actual: 9 } })).toEqual({
       kind: 'tooLarge',
       limit: { limit: 5, unit: 'bytes' },
     });
+  });
+
+  it('sniffs media magic by extension', () => {
+    expect(looksLikeMedia(Buffer.from([0, 0, 0, 8, 0x66, 0x74, 0x79, 0x70]), 'mp4')).toBe(true);
+    expect(looksLikeMedia(Buffer.from('RIFF\0\0\0\0WAVE'), 'wav')).toBe(true);
+    expect(looksLikeMedia(Buffer.from('not media'), 'mp4')).toBe(false);
+    expect(looksLikeMedia(Buffer.alloc(0), 'mp4')).toBe(false);
   });
 });

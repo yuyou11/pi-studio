@@ -40,7 +40,8 @@ import { markdownSnapshotKey, putMarkdownSnapshot } from '@/lib/markdown-snapsho
 import { readMarkdownSnapshots } from '@/lib/markdown-snapshot-store';
 import type { BrowserTaskView } from '@shared/browser-task';
 import { workspaceHttpUrl, workspaceWebPartition } from '@shared/workspace-web';
-import { PREVIEW_INLINE_MAX_BYTES, type PreviewOpenResult } from '@shared/preview';
+import { PREVIEW_INLINE_MAX_BYTES, type PreviewOpenOptions, type PreviewOpenResult } from '@shared/preview';
+import { validPreviewInlineSrc, validPreviewStreamUrl } from '@/lib/preview';
 import { cuePet } from '@/lib/pet-cue';
 import { showRequestToast } from '@/components/thread/RequestToast';
 import { playSound } from '@/lib/sounds';
@@ -86,6 +87,13 @@ import { projectPathKey } from '@shared/project-path';
 import { sessionWorkspace } from '@shared/session-workspace';
 import { forgetScroll } from './scroll';
 import { askSide, showSide } from './side';
+import {
+  closePreviewDoc,
+  closeReplacedDoc,
+  closeSessionPreviewDocs,
+  previewDocId as docIdOf,
+  sessionPreviewDocIds,
+} from './preview-handles';
 import {
   addOutputs,
   addUiRequest,
@@ -247,7 +255,7 @@ function flushEvents() {
   queue = [];
   const effects: [string, Effects][] = [];
   const recoveries: [string, Item & { kind: 'user' }][] = [];
-  const removed: string[] = [];
+  const removed: { id: string; docs: string[] }[] = [];
   let currentRemoved = false;
   setApp((st) => {
     const view = st.prefs.viewMode;
@@ -324,7 +332,7 @@ function flushEvents() {
         continue;
       }
       if (ev.type === 'removed') {
-        removed.push(ev.sessionId);
+        removed.push({ id: ev.sessionId, docs: sessionPreviewDocIds(st.sessions[ev.sessionId]) });
         delete st.sessions[ev.sessionId];
         delete st.exitingSessions[ev.sessionId];
         for (const side of ['code', 'work'] as const)
@@ -436,7 +444,8 @@ function flushEvents() {
       s = st.sessions[ev.sessionId];
     }
   });
-  for (const id of removed) {
+  for (const { id, docs } of removed) {
+    for (const docId of docs) closePreviewDoc(id, docId);
     forgetPanels(id);
     forgetScroll(id);
     fileRequests.delete(id);
@@ -558,7 +567,7 @@ async function resyncRemote() {
       call('work:folders'),
     ]);
     const nextIds = new Set(sessions.map((meta) => meta.id));
-    const removed: string[] = [];
+    const removed: { id: string; docs: string[] }[] = [];
     setApp((st) => {
       st.projects = projects;
       st.workFolders = folders;
@@ -577,14 +586,15 @@ async function resyncRemote() {
       // Sessions deleted on the remote while the link was down must disappear too.
       for (const id of Object.keys(st.sessions)) {
         if (nextIds.has(id)) continue;
-        removed.push(id);
+        removed.push({ id, docs: sessionPreviewDocIds(st.sessions[id]) });
         delete st.sessions[id];
         delete st.exitingSessions[id];
         for (const view of ['code', 'work'] as const) if (st.lastByView[view] === id) st.lastByView[view] = null;
         if (st.current === id) st.current = null;
       }
     });
-    for (const id of removed) {
+    for (const { id, docs } of removed) {
+      for (const docId of docs) closePreviewDoc(id, docId);
       forgetPanels(id);
       forgetScroll(id);
       fileRequests.delete(id);
@@ -1959,6 +1969,7 @@ export async function pinSessions(ids: string[], pinned: boolean) {
 
 /** Forget a session: the sidebar, its conversation file and the worktree Pi-studio made for it. */
 function dropSession(id: string) {
+  closeSessionPreviewDocs(id, getApp().sessions[id]);
   if (getApp().current === id) showWelcome();
   forgetPanels(id);
   forgetScroll(id);
@@ -2145,6 +2156,7 @@ export function openWorkspaceResource(
   id: string,
   target: { kind: 'file'; detail: FileDetail } | { kind: 'web'; url: string },
 ) {
+  let kept = false;
   updateSession(id, (s) => {
     if (!s.workspaceNewOpen) return;
     const existing = s.workspaceResources.find((resource) =>
@@ -2154,15 +2166,17 @@ export function openWorkspaceResource(
     );
     const resource: WorkspaceResource = existing ?? { ...target, id: `resource:${crypto.randomUUID()}` };
     if (existing) {
-      // The existing tab keeps its own detail; release the document handle just opened for the duplicate.
-      if (target.kind === 'file') closePreviewDoc(id, docIdOf(target.detail));
+      // The existing tab keeps its own detail; the newly opened duplicate is released below.
     } else {
       s.workspaceResources.push(resource);
       s.workspaceTabOrder = s.workspaceTabOrder.map((tab) => (tab === 'new' ? resource.id : tab));
+      kept = target.kind === 'file';
     }
     if (s.activeTab === 'new') s.activeTab = resource.id;
     closeWorkspaceTab(s, 'new', canTerminal, () => void (s.workspaceNewOpen = false));
   });
+  // Rejected (new tab gone, duplicate path or missing session): release the handle that came with the target.
+  if (target.kind === 'file' && !kept) closePreviewDoc(id, docIdOf(target.detail));
 }
 
 /** Link clicks don't go through the workspace's new-tab form or consume an open draft there. */
@@ -2319,32 +2333,6 @@ export async function stopTasks(id: string) {
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp)$/i;
 const ABSOLUTE_PATH = /^(?:[a-z]:[/\\]|[/\\])/i;
 
-/** The preview document handle a detail holds, if any. */
-function docIdOf(detail: FileDetail | Detail | null | undefined): string | undefined {
-  if (!detail || detail.type !== 'file') return undefined;
-  const document = detail.document;
-  return document && (document.kind === 'pdf' || document.kind === 'xlsx') ? document.docId : undefined;
-}
-
-function closePreviewDoc(id: string, docId: string | undefined) {
-  if (!docId) return;
-  try {
-    void Promise.resolve(call('sessions:previewClose', id, docId)).catch(() => undefined);
-  } catch {
-    // The host closing right away makes the release moot.
-  }
-}
-
-/** Release the previous document handle when a detail is replaced by one with a different handle. */
-function closeReplacedDoc(
-  id: string,
-  previous: FileDetail | Detail | null | undefined,
-  next: FileDetail | Detail | null | undefined,
-) {
-  const old = docIdOf(previous);
-  if (old && old !== docIdOf(next)) closePreviewDoc(id, old);
-}
-
 function setFileDetail(s: SessionView, detail: FileDetail) {
   const id = s.meta.id;
   const previous = s.meta.kind === 'work' ? s.detail : s.fileDetail;
@@ -2360,15 +2348,21 @@ function clearFileDetail(s: SessionView) {
   closeReplacedDoc(s.meta.id, previous, null);
 }
 
-function previewOpenOptions() {
-  return isRemote ? { maxInlineBytes: PREVIEW_INLINE_MAX_BYTES } : undefined;
+function previewOpenOptions(ifRevision?: string): PreviewOpenOptions | undefined {
+  const options: PreviewOpenOptions = {};
+  if (isRemote) options.maxInlineBytes = PREVIEW_INLINE_MAX_BYTES;
+  if (ifRevision !== undefined) options.ifRevision = ifRevision;
+  return Object.keys(options).length ? options : undefined;
 }
 
+/** Mint a stream URL for session files (`preview:stream`) or confirmed local files (`preview:localStream`). */
 async function previewStream(id: string | null, path: string): Promise<PreviewStream | undefined> {
-  if (!id || isRemote) return undefined;
+  if (isRemote) return undefined;
   try {
-    const info = await call('preview:stream', id, path);
-    return { url: info.url, mimeType: info.mimeType, sizeBytes: info.sizeBytes };
+    const info = id === null ? await call('preview:localStream', path) : await call('preview:stream', id, path);
+    const url = validPreviewStreamUrl(info.url);
+    if (!url) return undefined;
+    return { url, mimeType: info.mimeType, sizeBytes: info.sizeBytes };
   } catch {
     return undefined;
   }
@@ -2396,6 +2390,7 @@ function documentOf(result: PreviewOpenResult): FileDocument | undefined {
         kind: 'xlsx',
         docId: result.docId,
         sheets: result.sheets,
+        sheetsTruncated: result.sheetsTruncated,
         chunk: result.chunk,
         truncated: result.truncated,
         cellsTruncated: result.cellsTruncated,
@@ -2405,25 +2400,36 @@ function documentOf(result: PreviewOpenResult): FileDocument | undefined {
   }
 }
 
+function emptyDetail(path: string, line: number, revision: string): FileDetail {
+  return { type: 'file', path, line, loading: false, revision };
+}
+
 /** Turn a host preview result into the FileDetail the panels render. */
 async function normalizePreview(
   id: string | null,
   path: string,
   line: number,
   result: PreviewOpenResult,
+  fallbackImage?: string,
 ): Promise<FileDetail> {
-  const base: FileDetail = { type: 'file', path, line, loading: false, revision: result.revision };
-  if (result.problem) return { ...base, problem: result.problem };
+  const base = emptyDetail(path, line, result.revision);
+  if (result.problem) {
+    if (result.kind === 'image' && fallbackImage) return { ...base, image: fallbackImage };
+    return { ...base, problem: result.problem };
+  }
   switch (result.kind) {
     case 'text':
       return { ...base, text: result.text };
     case 'image': {
-      if (result.inlineSrc) return { ...base, image: result.inlineSrc };
+      const inline = validPreviewInlineSrc('image', result.inlineSrc);
+      if (inline) return { ...base, image: inline };
       const stream = await previewStream(id, path);
-      return stream ? { ...base, image: stream.url, stream } : { ...base, image: null };
+      if (stream) return { ...base, image: stream.url, stream };
+      return fallbackImage ? { ...base, image: fallbackImage } : { ...base, image: null };
     }
     case 'media': {
-      if (result.inlineSrc) return { ...base, media: { kind: result.mediaKind, src: result.inlineSrc } };
+      const inline = validPreviewInlineSrc('media', result.inlineSrc);
+      if (inline) return { ...base, media: { kind: result.mediaKind, src: inline } };
       const stream = await previewStream(id, path);
       return stream
         ? { ...base, media: { kind: result.mediaKind, src: stream.url }, stream }
@@ -2436,6 +2442,21 @@ async function normalizePreview(
   }
 }
 
+/** An unchanged file keeps its parsed detail; only an expiring stream URL is refreshed. */
+async function refreshUnchangedDetail(id: string | null, path: string, shown: FileDetail): Promise<FileDetail> {
+  if (!shown.stream) return shown;
+  const stream = await previewStream(id, path);
+  if (!stream) return shown;
+  return {
+    ...shown,
+    stream,
+    ...(shown.image !== undefined ? { image: stream.url } : {}),
+    ...(shown.media !== undefined && shown.media !== null
+      ? { media: { kind: shown.media.kind, src: stream.url } }
+      : {}),
+  };
+}
+
 function documentChanged(shown?: FileDocument, next?: FileDocument): boolean {
   if (!shown || !next) return shown !== next;
   if (shown.kind !== next.kind) return true;
@@ -2446,6 +2467,7 @@ function documentChanged(shown?: FileDocument, next?: FileDocument): boolean {
   if (shown.kind === 'xlsx' && next.kind === 'xlsx')
     return (
       shown.truncated !== next.truncated ||
+      shown.sheetsTruncated !== next.sheetsTruncated ||
       shown.cellsTruncated !== next.cellsTruncated ||
       JSON.stringify(shown.sheets) !== JSON.stringify(next.sheets) ||
       shown.chunk.sheet !== next.chunk.sheet ||
@@ -2456,9 +2478,8 @@ function documentChanged(shown?: FileDocument, next?: FileDocument): boolean {
   return false;
 }
 
-/** Whether a refresh should replace the detail on screen; an unchanged revision keeps it. */
+/** Whether a refresh should replace the detail on screen; an unchanged detail object keeps it. */
 function shouldReplaceDetail(shown: FileDetail, next: FileDetail): boolean {
-  if (shown.revision !== undefined && shown.revision === next.revision) return false;
   if (
     shown.revision !== next.revision ||
     shown.text !== next.text ||
@@ -2466,6 +2487,7 @@ function shouldReplaceDetail(shown: FileDetail, next: FileDetail): boolean {
     shown.error !== next.error ||
     shown.media?.kind !== next.media?.kind ||
     shown.media?.src !== next.media?.src ||
+    shown.stream?.url !== next.stream?.url ||
     shown.stream?.mimeType !== next.stream?.mimeType ||
     shown.stream?.sizeBytes !== next.stream?.sizeBytes ||
     JSON.stringify(shown.problem ?? null) !== JSON.stringify(next.problem ?? null)
@@ -2532,10 +2554,18 @@ export async function openFileRef(path: string, line?: number, fallbackImage?: s
   else closePreviewDoc(id, docIdOf(detail));
 }
 
-async function readFileDetail(id: string, path: string, line: number, fallbackImage?: string): Promise<FileDetail> {
+async function readFileDetail(
+  id: string,
+  path: string,
+  line: number,
+  fallbackImage?: string,
+  shown?: FileDetail,
+): Promise<FileDetail> {
   try {
-    const result = await call('sessions:previewOpen', id, path, previewOpenOptions());
-    return await normalizePreview(id, path, line, result);
+    const result = await call('sessions:previewOpen', id, path, previewOpenOptions(shown?.revision));
+    if (result.kind === 'unchanged')
+      return shown ? await refreshUnchangedDetail(id, path, shown) : emptyDetail(path, line, result.revision);
+    return await normalizePreview(id, path, line, result, fallbackImage);
   } catch (err) {
     return {
       type: 'file',
@@ -2545,6 +2575,18 @@ async function readFileDetail(id: string, path: string, line: number, fallbackIm
       ...(fallbackImage ? { image: fallbackImage } : { error: errText(err) }),
     };
   }
+}
+
+/** Local absolute files go through main's confirmation cache and `preview:localStream`. */
+async function readLocalFileDetail(path: string, line: number, shown?: FileDetail): Promise<FileDetail | null> {
+  const result =
+    shown?.revision !== undefined
+      ? await call('preview:localFile', path, { ifRevision: shown.revision })
+      : await call('preview:localFile', path);
+  if (!result) return null;
+  if (result.kind === 'unchanged')
+    return shown ? await refreshUnchangedDetail(null, path, shown) : emptyDetail(path, line, result.revision);
+  return await normalizePreview(null, path, line, result);
 }
 
 /** Whether a slot still holds the same detail (immer drafts are proxies, so compare scalars). */
@@ -2562,7 +2604,7 @@ export async function reloadPreviewDetail(id: string, path: string): Promise<Fil
   const s = getApp().sessions[id];
   if (!s) return null;
   const read = (line: number) =>
-    ABSOLUTE_PATH.test(path) && !isRemote ? previewLocalFile(path, line) : readFileDetail(id, path, line);
+    ABSOLUTE_PATH.test(path) && !isRemote ? readLocalFileDetail(path, line) : readFileDetail(id, path, line);
 
   if (s.meta.kind === 'work' && s.detail?.type === 'file' && s.detail.path === path) {
     const shown = s.detail;
@@ -2576,7 +2618,8 @@ export async function reloadPreviewDetail(id: string, path: string): Promise<Fil
   }
   if (s.fileDetail?.path === path) {
     const shown = s.fileDetail;
-    const next = await readFileDetail(id, path, shown.line);
+    const next = await read(shown.line);
+    if (!next) return null;
     updateSession(id, (v) => {
       if (sameDetailSlot(v.fileDetail, shown)) setFileDetail(v, next);
       else closePreviewDoc(id, docIdOf(next));
@@ -2599,16 +2642,16 @@ export async function reloadPreviewDetail(id: string, path: string): Promise<Fil
 }
 
 /** Open a session-relative workspace file from the New tab form. */
-export async function previewWorkspaceFile(id: string, path: string): Promise<FileDetail> {
-  const result = await call('sessions:previewOpen', id, path, previewOpenOptions());
+export async function previewWorkspaceFile(id: string, path: string, shown?: FileDetail): Promise<FileDetail> {
+  const result = await call('sessions:previewOpen', id, path, previewOpenOptions(shown?.revision));
+  if (result.kind === 'unchanged')
+    return shown ? await refreshUnchangedDetail(id, path, shown) : emptyDetail(path, 1, result.revision);
   return await normalizePreview(id, path, 1, result);
 }
 
 /** Open a local file already confirmed by main's dialog; null when the user cancels. */
-export async function previewLocalFile(path: string, line = 1): Promise<FileDetail | null> {
-  const result = await call('preview:localFile', path);
-  if (!result) return null;
-  return await normalizePreview(null, path, line, result);
+export async function previewLocalFile(path: string, line = 1, shown?: FileDetail): Promise<FileDetail | null> {
+  return await readLocalFileDetail(path, line, shown);
 }
 /** Keep a previewed file's tab (a double click on the tab or the file). */
 export function pinFileTab(id: string, path: string) {
@@ -2827,17 +2870,22 @@ export async function refreshFiles(id: string, quiet = false) {
   if (shown && !shown.loading) {
     const request = Symbol();
     previewRefreshes.set(shown, request);
-    const next = await readFileDetail(
-      id,
-      shown.path,
-      shown.line,
-      !IMAGE_FILE.test(shown.path) ? (shown.image ?? undefined) : undefined,
-    );
+    const fallbackImage = !IMAGE_FILE.test(shown.path) ? (shown.image ?? undefined) : undefined;
+    const next =
+      ABSOLUTE_PATH.test(shown.path) && !isRemote
+        ? ((await readLocalFileDetail(shown.path, shown.line, shown).catch(() => null)) ?? shown)
+        : await readFileDetail(id, shown.path, shown.line, fallbackImage, shown);
     // The user may have opened another file (even the same path again) while this read was pending.
     if (previewRefreshes.get(shown) === request && getApp().sessions[id]?.fileDetail === shown) {
-      if (shouldReplaceDetail(shown, next)) updateSession(id, (v) => void setFileDetail(v, next));
-      else closePreviewDoc(id, docIdOf(next));
-    } else closePreviewDoc(id, docIdOf(next));
+      if (next !== shown && shouldReplaceDetail(shown, next)) updateSession(id, (v) => void setFileDetail(v, next));
+      else if (next !== shown) {
+        const nextDoc = docIdOf(next);
+        if (nextDoc && nextDoc !== docIdOf(shown)) closePreviewDoc(id, nextDoc);
+      }
+    } else if (next !== shown) {
+      const nextDoc = docIdOf(next);
+      if (nextDoc && nextDoc !== docIdOf(shown)) closePreviewDoc(id, nextDoc);
+    }
   }
   await listing;
 }

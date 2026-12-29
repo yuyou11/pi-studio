@@ -58,7 +58,7 @@ export function FileBody({
     if (d.document.kind === 'docx') return <DocxViewer path={d.path} doc={d.document} />;
     return (
       <XlsxViewer
-        key={d.document.docId}
+        key={d.path}
         sid={s.meta.id}
         doc={d.document}
         onReopen={() => reloadPreviewDetail(s.meta.id, d.path)}

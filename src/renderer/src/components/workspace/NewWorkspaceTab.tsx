@@ -6,6 +6,8 @@ import { errText, isRemote } from '@/lib/api';
 import { relPath } from '@/lib/format';
 import { useT } from '@/lib/i18n';
 import { openWorkspaceResource, previewLocalFile, previewWorkspaceFile } from '@/store/actions';
+import { closePreviewDetail } from '@/store/preview-handles';
+import type { FileDetail } from '@/store/types';
 
 const ABSOLUTE_PATH = /^(?:[a-z]:[/\\]|[/\\])/i;
 const SCHEME = /^[a-z][a-z\d+.-]*:/i;
@@ -25,10 +27,19 @@ export function NewWorkspaceTab({
   const hint = useId();
   const input = useRef<HTMLInputElement>(null);
   const request = useRef(0);
+  /** A detail returned by the host but not yet handed to a workspace resource. */
+  const owned = useRef<FileDetail | null>(null);
   const [value, setValue] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => () => void request.current++, []);
+  useEffect(
+    () => () => {
+      request.current++;
+      closePreviewDetail(sid, owned.current);
+      owned.current = null;
+    },
+    [sid],
+  );
   useEffect(() => {
     if (active) input.current?.focus();
   }, [active]);
@@ -58,8 +69,13 @@ export function NewWorkspaceTab({
     setBusy(true);
     try {
       const detail = local ? await previewLocalFile(raw) : await previewWorkspaceFile(sid, path);
-      if (id !== request.current || !detail) return;
+      if (id !== request.current || !detail) {
+        closePreviewDetail(sid, detail);
+        return;
+      }
+      owned.current = detail;
       openWorkspaceResource(sid, { kind: 'file', detail });
+      owned.current = null;
     } catch (err) {
       if (id === request.current) setError(errText(err));
     } finally {

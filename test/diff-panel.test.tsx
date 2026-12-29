@@ -457,7 +457,7 @@ describe('Workspace tabs', () => {
     });
     invoke.mockClear();
     await panelOption('Refresh');
-    expect(invoke).toHaveBeenCalledWith('sessions:previewOpen', id, 'src/app.ts', undefined);
+    expect(invoke).toHaveBeenCalledWith('sessions:previewOpen', id, 'src/app.ts', { ifRevision: 'rev' });
     await act(() => openFileRef('src/other.ts'));
     await act(async () => stale.resolve({ kind: 'text', revision: 'old', text: 'old file, updated' }));
     const filesTab = within(screen.getByRole('tabpanel', { name: 'Files' }));
@@ -711,23 +711,21 @@ describe('Workspace tabs', () => {
 
   it('loads image, media and error previews in the Files tab without opening Details', async () => {
     const src = 'data:image/png;base64,iVBORw0KGgo=';
+    const stream = `pidesk-preview://stream/${'d'.repeat(32)}`;
     invoke.mockImplementation(async (channel, ...args) => {
       if (channel === 'sessions:previewOpen') {
-        if (args[1] === 'photo.png')
-          return { kind: 'image', revision: 'r1', sizeBytes: 10, mimeType: 'image/png', inlineSrc: src };
+        if (args[1] === 'photo.png') return { kind: 'image', revision: 'r1', mimeType: 'image/png', inlineSrc: src };
         if (args[1] === 'video.mp4')
           return {
             kind: 'media',
             revision: 'r2',
-            sizeBytes: 10,
             mediaKind: 'video',
             mimeType: 'video/mp4',
             inlineSrc: null,
           };
         if (args[1] === 'missing.txt') throw new Error('File no longer exists');
       }
-      if (channel === 'preview:stream')
-        return { url: 'file:///project/video.mp4', mimeType: 'video/mp4', sizeBytes: 10 };
+      if (channel === 'preview:stream') return { url: stream, mimeType: 'video/mp4', sizeBytes: 10 };
       return host(channel, ...args);
     });
     render(<MountedPanel />);
@@ -735,7 +733,7 @@ describe('Workspace tabs', () => {
     const files = screen.getByRole('tabpanel', { name: 'Files' });
     expect(within(files).getByRole('img', { name: 'photo.png' }).getAttribute('src')).toBe(src);
     await act(() => openFileRef('video.mp4'));
-    expect(files.querySelector('video')?.getAttribute('src')).toBe('file:///project/video.mp4');
+    expect(files.querySelector('video')?.getAttribute('src')).toBe(stream);
     await act(() => openFileRef('missing.txt'));
     expect(within(files).getByText('File no longer exists')).toBeTruthy();
     expect(screen.queryByRole('tab', { name: 'Details' })).toBeNull();

@@ -97,9 +97,14 @@ import {
   piAgentDir,
   worktreeDir,
 } from '../agent/app-paths';
-import { readWorkspaceFile } from '../agent/files';
-import { PREVIEW_SCHEME, type PreviewOpenResult } from '@shared/preview';
-import { PreviewStreamRegistry, issuePreviewStream } from './preview-stream';
+import {
+  PREVIEW_SCHEME,
+  type PreviewLocalInfo,
+  type PreviewOpenResult,
+  type PreviewStreamInfo,
+  type PreviewUnchanged,
+} from '@shared/preview';
+import { ConfirmedLocalFiles, PreviewStreamRegistry, issuePreviewStream } from './preview-stream';
 import { WORKSPACE_WEB_PARTITION, workspaceHttpUrl } from '@shared/workspace-web';
 import { localPath } from '../agent/local-path';
 import { RemoteClient, pingRemote } from '../agent/remote/client';
@@ -184,6 +189,7 @@ const artifactWindows = new ArtifactWindows({
   remote: () => activeRemote,
 });
 const previewStreams = new PreviewStreamRegistry();
+const confirmedLocalFiles = new ConfirmedLocalFiles();
 let win: BrowserWindow | null = null;
 let settingsWin: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -1362,40 +1368,71 @@ const handlers: MainHandlers = {
       importAttachments,
     ),
 
-  'workspace:localFile': async (input) => {
+  'preview:localFile': async (input, options) => {
     if (!win) return null;
-    const file = localPath(input);
-    const real = localPath(fs.realpathSync(file));
-    const result = await dialog.showMessageBox(win, {
-      type: 'question',
-      message: tr('panel.workspaceLocalConfirm'),
-      detail: real,
-      buttons: [tr('panel.openWorkspaceTarget'), tr('dialog.cancel')],
-      defaultId: 1,
-      cancelId: 1,
-      noLink: true,
-    });
-    return result.response === 0 ? readWorkspaceFile(path.dirname(real), real) : null;
+    try {
+      const file = localPath(input);
+      const real = localPath(fs.realpathSync(file));
+      // A realpath the user already confirmed within the TTL skips the dialog (reopen/refresh).
+      const alreadyConfirmed = confirmedLocalFiles.get(real) !== null;
+      if (!alreadyConfirmed) {
+        const result = await dialog.showMessageBox(win, {
+          type: 'question',
+          message: tr('panel.workspaceLocalConfirm'),
+          detail: real,
+          buttons: [tr('panel.openWorkspaceTarget'), tr('dialog.cancel')],
+          defaultId: 1,
+          cancelId: 1,
+          noLink: true,
+        });
+        if (result.response !== 0) return null;
+      }
+      try {
+        const info = await agent.call<PreviewLocalInfo | null>('host:previewLocalInfo', real);
+        if (info && info.realPath === real) {
+          if (alreadyConfirmed) confirmedLocalFiles.refresh(info);
+          else confirmedLocalFiles.remember(info);
+        }
+      } catch {
+        /* previewFile will still report the unsupported/corrupt file */
+      }
+      const preview = await agent.call<PreviewOpenResult | PreviewUnchanged | null>(
+        'host:previewFile',
+        real,
+        options && typeof options === 'object' ? options : {},
+      );
+      return preview;
+    } catch {
+      throw new Error('Cannot open local file.');
+    }
   },
-  'preview:localFile': async (input) => {
-    if (!win) return null;
-    const file = localPath(input);
-    const real = localPath(fs.realpathSync(file));
-    const result = await dialog.showMessageBox(win, {
-      type: 'question',
-      message: tr('panel.workspaceLocalConfirm'),
-      detail: real,
-      buttons: [tr('panel.openWorkspaceTarget'), tr('dialog.cancel')],
-      defaultId: 1,
-      cancelId: 1,
-      noLink: true,
-    });
-    if (result.response !== 0) return null;
-    return agent.call<PreviewOpenResult | null>('host:previewFile', real);
+  'preview:localStream': async (input) => {
+    try {
+      const file = localPath(input);
+      const real = localPath(fs.realpathSync(file));
+      if (!confirmedLocalFiles.get(real)) throw new Error('Local file has not been confirmed.');
+      const info = await agent.call<PreviewLocalInfo | null>('host:previewLocalInfo', real);
+      if (!info || info.realPath !== real || !info.streamable || (info.kind !== 'image' && info.kind !== 'media'))
+        throw new Error('Not a streamable preview file.');
+      return issuePreviewStream(previewStreams, {
+        realPath: info.realPath,
+        dev: info.dev,
+        ino: info.ino,
+        size: info.size,
+        kind: info.kind,
+        mimeType: info.mimeType,
+      });
+    } catch {
+      throw new Error('Cannot stream this local file.');
+    }
   },
   'preview:stream': async (sid, rel) => {
-    const abs = await agent.call<string>('host:sessionPath', sid, rel);
-    return issuePreviewStream(previewStreams, async () => abs, String(sid), String(rel));
+    try {
+      const info = await agent.call<PreviewStreamInfo>('host:previewStreamInfo', String(sid), String(rel));
+      return issuePreviewStream(previewStreams, info);
+    } catch {
+      throw new Error('Preview stream is not available for this file.');
+    }
   },
   'app:openTargets': () => openTargets(),
   'terminal:shells': () => terminalShells(),
@@ -1434,8 +1471,8 @@ const LOCAL_ONLY = new Set<string>([
   'sessions:openIn',
   'sessions:openPath',
   'minutes:reveal',
-  'workspace:localFile',
   'preview:localFile',
+  'preview:localStream',
   'preview:stream',
   'update:install',
 ]);
@@ -1459,6 +1496,9 @@ function registerIpc() {
     ipcMain.handle(channel, (e, ...args) => {
       if (channel.startsWith('browser-task:') && (activeRemote || e.sender !== win?.webContents)) {
         throw new Error('Browser tasks require the local main window.');
+      }
+      if ((channel === 'preview:localFile' || channel === 'preview:localStream') && e.sender !== win?.webContents) {
+        throw new Error('Local file previews require the local main window.');
       }
       if (activeRemote) {
         // The remote owns the folder lists; what needs this machine's own shell or file manager has no meaning there.

@@ -1,4 +1,5 @@
-// DOCX preview: mammoth HTML conversion with bounded images and a top-level block truncation.
+// DOCX preview: mammoth HTML conversion with bounded images, top-level block truncation and
+// post-processing so links/images cannot navigate or run script inside the preview iframe.
 import {
   PREVIEW_DOCX_MAX_HTML_BYTES,
   PREVIEW_DOCX_MAX_IMAGE_BYTES,
@@ -67,9 +68,8 @@ interface HtmlBoundary {
   bytes: number;
 }
 
-/** Positions right after a top-level block closes (depth returns to zero). */
-function htmlBlockBoundaries(html: string): HtmlBoundary[] {
-  const out: HtmlBoundary[] = [];
+/** Positions right after a top-level block closes (depth returns to zero), lazily. */
+function* htmlBlockBoundaries(html: string): Generator<HtmlBoundary> {
   const stack: string[] = [];
   let bytes = 0;
   let measuredTo = 0;
@@ -112,10 +112,9 @@ function htmlBlockBoundaries(html: string): HtmlBoundary[] {
     if (stack.length === 0 && SAFE_BLOCK_TAGS.has(name)) {
       bytes += Buffer.byteLength(html.slice(measuredTo, i), 'utf8');
       measuredTo = i;
-      out.push({ end: i, bytes });
+      yield { end: i, bytes };
     }
   }
-  return out;
 }
 
 /** Truncate HTML to the last complete top-level block under `maxBytes`; null when unsafe. */
@@ -129,7 +128,66 @@ export function truncateDocxHtml(html: string, maxBytes = PREVIEW_DOCX_MAX_HTML_
   return safe === null ? null : html.slice(0, safe);
 }
 
-export async function parseDocx(buffer: Buffer): Promise<DocxParseResult> {
+interface ParsedAttr {
+  name: string;
+  value: string | null;
+}
+
+const ATTRIBUTE_RE = /\s+([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+const OPEN_TAG_RE = /<([a-zA-Z][a-zA-Z0-9]*)((?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?)(\/?)>/g;
+const SAFE_IMG_SRC = /^data:image\/(?:png|jpeg|gif|webp|bmp);base64,/i;
+
+function parseAttributes(raw: string): ParsedAttr[] {
+  const out: ParsedAttr[] = [];
+  ATTRIBUTE_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = ATTRIBUTE_RE.exec(raw))) {
+    const value = match[2] ?? match[3] ?? match[4] ?? null;
+    out.push({ name: match[1], value });
+  }
+  return out;
+}
+
+function escapeAttribute(value: string): string {
+  // Mammoth already HTML-escapes attribute values; preserve existing entities and only fix quotes.
+  return value.replace(/&(?!#\d+;|#x[0-9a-f]+;|[a-zA-Z][a-zA-Z0-9]+;)/g, '&amp;').replace(/"/g, '&quot;');
+}
+
+/**
+ * Post-process mammoth's HTML for an iframe preview: links stay readable but cannot navigate
+ * (`href`/`target` removed), images omitted by the image budget (no `src`) are dropped, and
+ * event-handler attributes are stripped.
+ */
+export function sanitizeDocxHtml(html: string): string {
+  const cleaned = html.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, '').replace(/<script\b[^>]*\/?>/gi, '');
+  return cleaned.replace(OPEN_TAG_RE, (whole, rawName: string, rawAttrs: string, selfClose: string) => {
+    const name = rawName.toLowerCase();
+    let attrs = parseAttributes(rawAttrs || '');
+    if (name === 'a') {
+      attrs = attrs.filter((attr) => {
+        const key = attr.name.toLowerCase();
+        return key !== 'href' && key !== 'target' && !key.startsWith('on');
+      });
+    } else if (name === 'img') {
+      const src = attrs.find((attr) => attr.name.toLowerCase() === 'src')?.value;
+      if (!src || !SAFE_IMG_SRC.test(src)) return '';
+      attrs = attrs.filter((attr) => {
+        const key = attr.name.toLowerCase();
+        return key === 'src' || key === 'alt';
+      });
+    } else {
+      attrs = attrs.filter((attr) => !attr.name.toLowerCase().startsWith('on'));
+    }
+    let tag = `<${name}`;
+    for (const attr of attrs) {
+      tag += attr.value === null ? ` ${attr.name}` : ` ${attr.name}="${escapeAttribute(attr.value)}"`;
+    }
+    tag += selfClose ? ' />' : '>';
+    return tag || whole;
+  });
+}
+
+export async function parseDocx(buffer: Buffer, maxHtmlBytes = PREVIEW_DOCX_MAX_HTML_BYTES): Promise<DocxParseResult> {
   if (buffer.length >= CFB_MAGIC.length && buffer.subarray(0, CFB_MAGIC.length).equals(CFB_MAGIC))
     return { ok: false, problem: { kind: 'encrypted' } };
   try {
@@ -184,11 +242,15 @@ export async function parseDocx(buffer: Buffer): Promise<DocxParseResult> {
     return { ok: false, problem: { kind: 'corrupt' } };
   }
   const full = result.value ?? '';
-  const html = truncateDocxHtml(full, PREVIEW_DOCX_MAX_HTML_BYTES);
-  if (html === null)
+  const limit = Number.isFinite(maxHtmlBytes)
+    ? Math.max(0, Math.min(Math.floor(maxHtmlBytes), PREVIEW_DOCX_MAX_HTML_BYTES))
+    : PREVIEW_DOCX_MAX_HTML_BYTES;
+  const truncatedHtml = truncateDocxHtml(full, limit);
+  if (truncatedHtml === null)
     return {
       ok: false,
-      problem: { kind: 'outputTooLarge', limit: { limit: PREVIEW_DOCX_MAX_HTML_BYTES, unit: 'bytes' } },
+      problem: { kind: 'outputTooLarge', limit: { limit, unit: 'bytes' } },
     };
-  return { ok: true, html, truncated: html.length !== full.length, imagesSkipped };
+  const html = sanitizeDocxHtml(truncatedHtml);
+  return { ok: true, html, truncated: truncatedHtml !== full, imagesSkipped };
 }

@@ -71,6 +71,13 @@ import type {
 } from './local-models';
 import type { MinutesRecording } from './minutes';
 import type { PdfPageResult, PreviewOpenResult, PreviewProblem, XlsxChunk } from './preview';
+import type {
+  PreviewLocalFileOptions,
+  PreviewLocalInfo,
+  PreviewOpenOptions,
+  PreviewStreamInfo,
+  PreviewUnchanged,
+} from './preview';
 import type { ContextCompressionMarker, ContextCompressionSettings } from './context-compression';
 
 export type SessionKind = 'code' | 'work' | 'chat';
@@ -1679,16 +1686,15 @@ export interface Api {
   'sessions:files'(id: string): string[];
   /** Which of `paths` (relative to the session folder, or absolute) still exist as files. */
   'sessions:existing'(id: string, paths: string[]): string[];
-  'sessions:readFile'(id: string, rel: string): string | null;
-  'sessions:workspaceFile'(id: string, path: string): WorkspaceFileContent;
-  'workspace:localFile'(path: string): WorkspaceFileContent | null;
   /** Which lines of the project's text files contain `query`. */
   'sessions:search'(id: string, query: string, caseSensitive: boolean): SearchResult;
   'sessions:readImage'(id: string, rel: string): { mimeType: string; src: string } | null;
-  /** An audio or video file as a data URL; null when it is not one, is outside the session, or is too large. */
-  'sessions:readMedia'(id: string, rel: string): { kind: 'audio' | 'video'; mimeType: string; src: string } | null;
   /** Open a workspace file preview; heavy formats are parsed in a bounded worker process. */
-  'sessions:previewOpen'(id: string, rel: string, options?: { maxInlineBytes?: number }): Promise<PreviewOpenResult>;
+  'sessions:previewOpen'(
+    id: string,
+    rel: string,
+    options?: PreviewOpenOptions,
+  ): Promise<PreviewOpenResult | PreviewUnchanged>;
   /** Render one PDF page (1-based); expired/invalid handles throw `preview/expired` / `preview/invalid-page`. */
   'sessions:previewPage'(id: string, docId: string, page: number): Promise<PdfPageResult>;
   /** One row chunk of a parsed workbook. */
@@ -1701,7 +1707,12 @@ export interface Api {
   /** Release a preview document handle; idempotent. */
   'sessions:previewClose'(id: string, docId: string): void;
   /** Preview a local file chosen from this machine; null when the confirmation is cancelled. */
-  'preview:localFile'(path: string): Promise<PreviewOpenResult | null>;
+  'preview:localFile'(
+    path: string,
+    options?: PreviewLocalFileOptions,
+  ): Promise<PreviewOpenResult | PreviewUnchanged | null>;
+  /** Mint a short-lived local stream URL for a confirmed local image or media file. */
+  'preview:localStream'(path: string): Promise<{ url: string; mimeType: string; sizeBytes: number }>;
   /** Mint a short-lived local stream URL for an image or media file in the session. */
   'preview:stream'(sid: string, rel: string): Promise<{ url: string; mimeType: string; sizeBytes: number }>;
   'sessions:context'(id: string): ContextBreakdown | null;
@@ -1900,11 +1911,6 @@ export interface Api {
   'personas:cover'(id: string): string | null;
 }
 
-export type WorkspaceFileContent =
-  | { text: string | null }
-  | { image: string | null }
-  | { media: { kind: 'audio' | 'video'; src: string } | null };
-
 export type ApiChannel = keyof Api;
 export type ApiArgs<K extends ApiChannel> = Parameters<Api[K]>;
 export type ApiResult<K extends ApiChannel> = Awaited<ReturnType<Api[K]>>;
@@ -1968,11 +1974,8 @@ export const HOST_CHANNELS = [
   'sessions:prResolve',
   'sessions:files',
   'sessions:existing',
-  'sessions:readFile',
-  'sessions:workspaceFile',
   'sessions:search',
   'sessions:readImage',
-  'sessions:readMedia',
   'sessions:previewOpen',
   'sessions:previewPage',
   'sessions:previewSheet',
@@ -2165,8 +2168,8 @@ export const MAIN_CHANNELS = [
   'terminal:close',
   'sessions:openIn',
   'sessions:openPath',
-  'workspace:localFile',
   'preview:localFile',
+  'preview:localStream',
   'preview:stream',
   'side:pop',
   'side:pin',
@@ -2227,9 +2230,14 @@ export interface HostInternal {
   /** Resolve a session file for main-process opening, including an exact session output path. */
   'host:sessionPath'(id: string, rel: string): string;
   /** Preview an absolute local file already confirmed by main's dialog. */
-  'host:previewFile'(path: string): Promise<PreviewOpenResult | null>;
-  /** Resolve a session image/media file for main's streaming protocol. */
-  'host:previewStreamInfo'(sid: string, rel: string): Promise<{ path: string; kind: 'image' | 'media' }>;
+  'host:previewFile'(
+    path: string,
+    options?: PreviewLocalFileOptions,
+  ): Promise<PreviewOpenResult | PreviewUnchanged | null>;
+  /** Validate and identify an absolute local file for main's confirmation cache and stream grants. */
+  'host:previewLocalInfo'(path: string): Promise<PreviewLocalInfo | null>;
+  /** Resolve a session image/media file for main's streaming protocol with its validated identity. */
+  'host:previewStreamInfo'(sid: string, rel: string): Promise<PreviewStreamInfo>;
   'host:importAttachments'(sources: AttachmentSource[]): AttachmentImportResult;
   /** A file-moving call of a remote client (see `REMOTE_TRANSFER_METHODS`). */
   'host:transfer'(method: RemoteTransferMethod, args: unknown[]): RemoteTransferResult;

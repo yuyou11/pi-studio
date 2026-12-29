@@ -35,6 +35,7 @@ import { t } from '@/lib/i18n';
 import { bareName, nestedCalls, toolFromArgs, toolLabel, type ToolState } from '@/lib/tools';
 import type { ViewMode } from '@/lib/constants';
 import { readPanels, readWorkspaceTab, readWorkspaceTabOrder } from './layout';
+import { closePreviewDetail } from './preview-handles';
 import type { FileOutput, Item, ItemOf, SessionChange, SessionView, ThinkStep, Todo } from './types';
 
 export interface Effects {
@@ -1037,6 +1038,7 @@ export function replay(s: SessionView, messages: AgentMessage[], view: ViewMode,
   s.sessionStreamMs = 0;
   s.cur = null;
   s.waiting = null;
+  closePreviewDetail(s.meta.id, s.detail);
   s.detail = null;
   s.pendingUser = [];
   s.suggestionEligible = false;

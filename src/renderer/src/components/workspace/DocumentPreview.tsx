@@ -34,6 +34,8 @@ table{border-collapse:collapse;margin:1em 0}
 td,th{border:1px solid #d4d4d8;padding:4px 8px;vertical-align:top;text-align:left}
 h1,h2,h3,h4{line-height:1.25}
 `;
+/** Static DOCX preview iframe: no scripts, no network, only inline styles and data: images. */
+const DOCX_CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'";
 
 function docxDocumentHtml(html: string): string {
   return `<!doctype html><html><head><meta charset="utf-8"><style>${DOCX_STYLES}</style></head><body>${html}</body></html>`;
@@ -234,7 +236,12 @@ export function DocxViewer({ path, doc }: { path: string; doc: DocxDocument }) {
           {doc.imagesSkipped && <p role="status">{t('preview.docxImagesSkipped')}</p>}
         </div>
       )}
-      <iframe title={path} srcDoc={srcDoc} sandbox="" className="min-h-0 flex-1 border-0 bg-white" />
+      <iframe
+        title={path}
+        srcDoc={srcDoc}
+        {...{ sandbox: '', csp: DOCX_CSP }}
+        className="min-h-0 flex-1 border-0 bg-white"
+      />
     </div>
   );
 }
@@ -269,6 +276,7 @@ export function XlsxViewer({
     error: null,
   }));
   const request = useRef(0);
+  const loadedDocId = useRef(doc.docId);
   const pending = useRef<{ kind: 'sheet'; sheet: number } | { kind: 'more' } | null>(null);
 
   const loadSheet = (sheet: number) => {
@@ -301,6 +309,14 @@ export function XlsxViewer({
       },
     );
   };
+
+  // Reopening a handle keeps the current sheet when the new workbook has it, otherwise sheet 0.
+  useEffect(() => {
+    if (loadedDocId.current === doc.docId) return;
+    loadedDocId.current = doc.docId;
+    loadSheet(doc.sheets[sheetIndex] ? sheetIndex : 0);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doc.docId]);
 
   const loadMore = () => {
     if (state.loading || state.done) return;
@@ -349,9 +365,7 @@ export function XlsxViewer({
   };
 
   const currentSheet = doc.sheets[sheetIndex] ?? doc.sheets[0];
-  // `truncated` is the OR of sheet count, cell, row and column truncation; isolate the sheet-count part.
-  const sheetsTruncated =
-    doc.truncated && !doc.cellsTruncated && !doc.sheets.some((sheet) => sheet.rowsTruncated || sheet.colsTruncated);
+  const sheetsTruncated = doc.sheetsTruncated;
   const problem = state.error && typeof state.error === 'object' ? state.error : undefined;
   const problemInfo = problem ? previewProblemMessage(problem, isRemote) : null;
   const failure = problemInfo

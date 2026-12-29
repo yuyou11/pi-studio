@@ -3,12 +3,14 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { PREVIEW_RESPONSE_MAX_BYTES } from '@shared/preview';
 import {
   PREVIEW_WORKER_CANCEL_GRACE_MS,
   PREVIEW_WORKER_HEAP_MB,
   PREVIEW_WORKER_IDLE_MS,
   PREVIEW_WORKER_TIMEOUT_MS,
 } from './constants';
+import { estimateMessageBytes } from './message-size';
 import { createPreviewOperations, type PreviewWorkerMethod } from './operations';
 
 export type { PreviewWorkerMethod };
@@ -56,6 +58,7 @@ export interface ForkPreviewWorkerOptions {
   cancelGraceMs?: number;
   idleMs?: number;
   heapMb?: number;
+  maxMessageBytes?: number;
 }
 
 export class ForkPreviewWorker implements PreviewWorker {
@@ -64,6 +67,7 @@ export class ForkPreviewWorker implements PreviewWorker {
   private readonly cancelGraceMs: number;
   private readonly idleMs: number;
   private readonly heapMb: number;
+  private readonly maxMessageBytes: number;
   private child: ChildProcess | null = null;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private seq = 0;
@@ -77,6 +81,7 @@ export class ForkPreviewWorker implements PreviewWorker {
     this.cancelGraceMs = options.cancelGraceMs ?? PREVIEW_WORKER_CANCEL_GRACE_MS;
     this.idleMs = options.idleMs ?? PREVIEW_WORKER_IDLE_MS;
     this.heapMb = options.heapMb ?? PREVIEW_WORKER_HEAP_MB;
+    this.maxMessageBytes = options.maxMessageBytes ?? PREVIEW_RESPONSE_MAX_BYTES;
   }
 
   request<T>(method: PreviewWorkerMethod, args: unknown[], options: PreviewWorkerRequestOptions = {}): Promise<T> {
@@ -190,8 +195,13 @@ export class ForkPreviewWorker implements PreviewWorker {
     this.clearPending(active);
     if (!active.settled) {
       active.settled = true;
-      if (message.ok) active.resolve(message.value);
-      else {
+      if (message.ok) {
+        if (estimateMessageBytes(message.value, this.maxMessageBytes) > this.maxMessageBytes) {
+          const err = new Error('Preview result exceeds the IPC size cap') as Error & { code?: string };
+          err.code = 'corrupt';
+          active.reject(err);
+        } else active.resolve(message.value);
+      } else {
         const err = new Error(message.error);
         if (message.code) (err as Error & { code?: string }).code = message.code;
         active.reject(err);

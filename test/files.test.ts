@@ -13,10 +13,9 @@ import {
 } from '../src/shared/preview';
 import {
   locateSessionFile,
+  openSessionFile,
   readSessionFile,
   readSessionImage,
-  readSessionMedia,
-  readWorkspaceFile,
   resolveSessionPath,
 } from '../src/agent/files';
 
@@ -56,12 +55,19 @@ describe('session current-file reader', () => {
     fs.writeFileSync(path.join(root, 'same.txt'), 'worktree version');
     assert.equal(readSessionFile(root, 'same.txt'), 'worktree version');
   });
-  it('opens exact workspace paths and rejects missing files, directories, and paths outside the workspace', () => {
-    assert.deepEqual(readWorkspaceFile(root, 'nested/file.txt'), { text: 'line 1\n你好\n' });
-    assert.deepEqual(readWorkspaceFile(root, path.join(root, 'nested/file.txt')), { text: 'line 1\n你好\n' });
-    assert.throws(() => readWorkspaceFile(root, 'file.txt'), /ENOENT/);
-    assert.throws(() => readWorkspaceFile(root, 'nested'), /Not a file/);
-    assert.throws(() => readWorkspaceFile(root, '../session-other/private.txt'), /outside the session/);
+  it('returns directory targets through realpath containment without opening a descriptor', () => {
+    const dir = openSessionFile(root, '.');
+    assert.equal(dir.fd, null);
+    assert.equal(dir.realFile, fs.realpathSync(root));
+    assert.equal(dir.stat.isDirectory(), true);
+    const nested = openSessionFile(root, 'nested');
+    assert.equal(nested.fd, null);
+    assert.equal(nested.realFile, fs.realpathSync(path.join(root, 'nested')));
+    assert.throws(() => openSessionFile(root, '..'), /outside the session/);
+    assert.equal(readSessionFile(root, 'nested'), null);
+    const file = openSessionFile(root, 'nested/file.txt');
+    assert.notEqual(file.fd, null);
+    fs.closeSync(file.fd!);
   });
   it('allows an exact file the session operated on without allowing its folder', () => {
     const external = path.join(sibling, 'private.txt');
@@ -173,8 +179,6 @@ describe('session image reader', () => {
     hugePng.writeUInt32BE(20000, 20);
     // 20000 x 20000 pixels exceeds PREVIEW_IMAGE_MAX_PIXELS without any pixel data.
     fs.writeFileSync(path.join(root, 'huge-pixels.png'), hugePng);
-    fs.closeSync(fs.openSync(path.join(root, 'over-media.mp3'), 'w'));
-    fs.truncateSync(path.join(root, 'over-media.mp3'), PREVIEW_INLINE_MAX_BYTES + 1);
   });
   after(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -190,7 +194,5 @@ describe('session image reader', () => {
     assert.equal(readSessionImage(root, 'huge-pixels.png'), null);
     assert.equal(readSessionImage(root, 'notes.txt'), null);
     assert.throws(() => readSessionImage(root, '../outside.png'), /outside the session/);
-    assert.equal(readSessionMedia(root, 'over-media.mp3'), null);
-    assert.throws(() => readSessionMedia(root, '../outside.mp3'), /outside the session/);
   });
 });

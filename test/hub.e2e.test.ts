@@ -140,6 +140,8 @@ describe('reply file paths', { timeout: 120_000 }, () => {
     fs.writeFileSync(file, 'package');
     expect(await driver.hub.resolvePath(meta.id, 'dist/package.tar.zst')).toBe(file);
     expect(await driver.hub.resolvePath(meta.id, file)).toBe(file);
+    expect(await driver.hub.resolvePath(meta.id, '.')).toBe(fs.realpathSync(project));
+    expect(await driver.hub.resolvePath(meta.id, 'pi-studio/dist')).toBe(fs.realpathSync(path.dirname(file)));
   });
 
   it('finds a presented output outside the cwd when the reply names it by its path suffix', async () => {
@@ -1684,7 +1686,7 @@ describe('code sessions', { timeout: 120_000 }, () => {
       'original.txt',
       'overlap.txt',
     ]);
-    expect(await driver.hub.readFile(meta.id, outside)).toBe('outside');
+    expect(await driver.hub.previewOpen(meta.id, outside)).toMatchObject({ kind: 'text', text: 'outside' });
     const user = reopened.messages.find((m) => m.role === 'user')!;
     fs.writeFileSync(path.join(project, 'original.txt'), 'manual edit');
     await expect(driver.hub.messageAction(meta.id, user.entryId!, 'rewind')).rejects.toThrow(/file changed/);
@@ -1692,7 +1694,10 @@ describe('code sessions', { timeout: 120_000 }, () => {
     expect(fs.existsSync(path.join(project, 'large.txt'))).toBe(true);
     fs.writeFileSync(path.join(project, 'original.txt'), 'edited');
     const result = await driver.hub.messageAction(meta.id, user.entryId!, 'rewind');
-    await expect(driver.hub.readFile(meta.id, outside)).rejects.toThrow(/outside the session/);
+    expect(await driver.hub.previewOpen(meta.id, outside)).toMatchObject({
+      kind: 'text',
+      problem: { kind: 'corrupt' },
+    });
     expect(read(project, 'original.txt')).toBe('original');
     expect(fs.existsSync(path.join(project, 'large.txt'))).toBe(false);
     expect(fs.existsSync(path.join(project, 'overlap.txt'))).toBe(false);

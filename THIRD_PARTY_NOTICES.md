@@ -14,6 +14,10 @@ Pi-studio 的这个分支基于已有的开源工作继续开发。本文件列�
 | [vahidkowsari/pi-local-rag](https://github.com/vahidkowsari/pi-local-rag)                                                                      | 本地知识库的 PDF / DOCX 抽取、Qwen3 本地嵌入与混合检索的参考实现（本项目在此基础上改写）                                                                                                                                                                                                                                                        | Copyright (c) 2026 kowsari       |
 | [deepseek-ai/deepseek-harness](https://github.com/deepseek-ai/deepseek-harness)                                                                | Auto 模式 auto-review 的风险分级、封闭决策协议与审查提示词参考其实现；内置 Windows Computer Use MCP 的请求协议、校验、坐标换算、helper 连接、`prepare`/`dispatch` 门控、held-input 提醒与动画器客户端改写自 `dsh-cua` / `dsh-cua-windows` / `dsh-cua-animations`，并随安装包分发其未修改的 win-x64 helper 与 animator（`vendor/computer-use/`） | Copyright (c) 2026 DeepSeek      |
 | [read-excel-file](https://gitlab.com/catamphetamine/read-excel-file) | XLSX/XLSM 预览读取单元格缓存值（只读、限定前 20 个工作表） | Copyright (c) catamphetamine |
+| [fflate](https://101arrowz.github.io/fflate) | read-excel-file 的传递依赖：ZIP 解压 | Copyright (c) 2026 Arjun Barrett |
+| [saxen](https://github.com/nikku/saxen) | read-excel-file 的传递依赖：XML 解析 | Copyright (c) 2012 Vopilovskii Konstantin; Copyright (c) 2017-present Nico Rehwaldt |
+| [unzipper-esm](https://github.com/catamphetamine/node-unzipper) | read-excel-file 的传递依赖：ZIP 读取 | Copyright (c) 2012 - 2013 Near Infinity Corporation |
+| [worker-f](https://gitlab.com/catamphetamine/worker-f) | read-excel-file 的传递依赖：worker 调度 | Copyright (c) 2018 gitlab.com/catamphetamine |
 | [pdf.js / pdfjs-dist](https://github.com/mozilla/pdf.js) | PDF 预览页数、按页渲染与文本资源加载（Mozilla PDF.js，Apache-2.0） | Copyright (c) Mozilla Foundation |
 
 上述各组件的完整 MIT 许可文本如下（版权行见上表）：

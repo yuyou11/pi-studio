@@ -229,6 +229,7 @@ export type FileDocument =
       kind: 'xlsx';
       docId: string;
       sheets: XlsxSheetMeta[];
+      sheetsTruncated: boolean;
       chunk: XlsxChunk;
       truncated: boolean;
       cellsTruncated: boolean;

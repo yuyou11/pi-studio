@@ -1,26 +1,23 @@
-// Short-lived `pidesk-preview:` stream tokens for local image/audio/video previews (Range supported).
+// Short-lived `pidesk-preview:` stream tokens for local image/audio/video previews (Range supported),
+// plus the bounded LRU of local files the user has confirmed in main's dialog.
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import {
-  PREVIEW_IMAGE_EXTENSIONS,
   PREVIEW_IMAGE_MAX_BYTES,
-  PREVIEW_IMAGE_MAX_PIXELS,
+  PREVIEW_LOCAL_CONFIRM_MAX,
+  PREVIEW_LOCAL_CONFIRM_TTL_MS,
   PREVIEW_MEDIA_MAX_BYTES,
-  PREVIEW_MEDIA_TYPES,
-  PREVIEW_STREAM_MIME,
+  PREVIEW_SCHEME,
   PREVIEW_STREAM_TOKEN_BYTES,
   PREVIEW_STREAM_TOKEN_MAX,
   PREVIEW_STREAM_TOKEN_TTL_MS,
-  PREVIEW_SCHEME,
-  imageDimensions,
-  previewExtension,
   previewStreamUrl,
-  sniffImageMime,
+  type PreviewLocalInfo,
+  type PreviewStreamInfo,
 } from '@shared/preview';
 import { serveFileRange } from './stream-range';
 
 const OPEN_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0);
-const IMAGE_HEADER_MAX_BYTES = 1024 * 1024;
 
 export interface PreviewStreamEntry {
   path: string;
@@ -110,17 +107,22 @@ export class PreviewStreamRegistry {
       let owned = true;
       try {
         const stat = fs.fstatSync(fd);
-        if (!stat.isFile() || stat.dev !== entry.dev || stat.ino !== entry.ino)
+        if (
+          !stat.isFile() ||
+          stat.dev !== entry.dev ||
+          stat.ino !== entry.ino ||
+          stat.size !== entry.size ||
+          stat.size > entry.maxBytes
+        )
           return new Response(null, { status: 404 });
-        if (stat.size > entry.maxBytes) return new Response(null, { status: 404 });
-        const response = serveFileRange(request, entry.path, {
+        // serveFileRange takes ownership of fd on every path (including 416/HEAD/errors).
+        owned = false;
+        return serveFileRange(request, entry.path, {
           fd,
-          size: stat.size,
+          size: entry.size,
           contentType: entry.mimeType,
           headers: { 'x-content-type-options': 'nosniff' },
         });
-        owned = false;
-        return response;
       } finally {
         if (owned) {
           try {
@@ -136,66 +138,112 @@ export class PreviewStreamRegistry {
   }
 }
 
-/** Validate a session file and mint a stream token for it. */
-export async function issuePreviewStream(
+export interface ConfirmedLocalFile extends PreviewLocalInfo {
+  expiresAt: number;
+}
+
+export interface ConfirmedLocalFilesOptions {
+  maxEntries?: number;
+  ttlMs?: number;
+  now?: () => number;
+}
+
+/** LRU of realpaths the user explicitly allowed in the local-file confirmation dialog. */
+export class ConfirmedLocalFiles {
+  private readonly entries = new Map<string, ConfirmedLocalFile>();
+  private readonly maxEntries: number;
+  private readonly ttlMs: number;
+  private readonly now: () => number;
+
+  constructor(options: ConfirmedLocalFilesOptions = {}) {
+    this.maxEntries = options.maxEntries ?? PREVIEW_LOCAL_CONFIRM_MAX;
+    this.ttlMs = options.ttlMs ?? PREVIEW_LOCAL_CONFIRM_TTL_MS;
+    this.now = options.now ?? (() => Date.now());
+  }
+
+  private prune() {
+    const now = this.now();
+    for (const [realPath, entry] of this.entries) {
+      if (entry.expiresAt <= now) this.entries.delete(realPath);
+    }
+    while (this.entries.size > this.maxEntries) {
+      const oldest = this.entries.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+  }
+
+  get(realPath: string): ConfirmedLocalFile | null {
+    this.prune();
+    const entry = this.entries.get(realPath);
+    if (!entry) return null;
+    this.entries.delete(realPath);
+    this.entries.set(realPath, entry);
+    return entry;
+  }
+
+  remember(info: PreviewLocalInfo): ConfirmedLocalFile {
+    this.prune();
+    this.entries.delete(info.realPath);
+    while (this.entries.size >= this.maxEntries) {
+      const oldest = this.entries.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      this.entries.delete(oldest);
+    }
+    const entry: ConfirmedLocalFile = { ...info, expiresAt: this.now() + this.ttlMs };
+    this.entries.set(info.realPath, entry);
+    return entry;
+  }
+
+  /** Update identity fields for an existing confirmation without extending its fixed TTL. */
+  refresh(info: PreviewLocalInfo): ConfirmedLocalFile | null {
+    this.prune();
+    const existing = this.entries.get(info.realPath);
+    if (!existing) return null;
+    const entry: ConfirmedLocalFile = { ...info, expiresAt: existing.expiresAt };
+    this.entries.delete(info.realPath);
+    this.entries.set(info.realPath, entry);
+    return entry;
+  }
+
+  get size(): number {
+    this.prune();
+    return this.entries.size;
+  }
+
+  clear() {
+    this.entries.clear();
+  }
+}
+
+/**
+ * Mint a stream token from an agent-validated identity. Main re-opens with O_NOFOLLOW and
+ * re-checks dev/ino/size and the canonical realpath against the agent's values, so a swapped
+ * file cannot be granted a token after validation.
+ */
+export function issuePreviewStream(
   registry: PreviewStreamRegistry,
-  resolvePath: (sid: string, rel: string) => Promise<string>,
-  sid: string,
-  rel: string,
-): Promise<{ url: string; mimeType: string; sizeBytes: number }> {
-  const abs = await resolvePath(sid, rel);
-  const ext = previewExtension(abs);
-  const streamMime = PREVIEW_STREAM_MIME[ext];
-  if (!streamMime) throw new Error('Not a streamable preview file');
-  let kind: 'image' | 'media';
-  if (PREVIEW_IMAGE_EXTENSIONS.has(ext)) kind = 'image';
-  else if (PREVIEW_MEDIA_TYPES[ext]) kind = 'media';
-  else throw new Error('Not a streamable preview file');
-  const real = fs.realpathSync(abs);
-  const fd = fs.openSync(real, OPEN_FLAGS);
+  info: PreviewStreamInfo,
+): { url: string; mimeType: string; sizeBytes: number } {
+  if (info.kind !== 'image' && info.kind !== 'media') throw new Error('Not a streamable preview file');
+  const maxBytes = info.kind === 'image' ? PREVIEW_IMAGE_MAX_BYTES : PREVIEW_MEDIA_MAX_BYTES;
+  if (!Number.isSafeInteger(info.size) || info.size < 0 || info.size > maxBytes) throw new Error('File too large');
+  if (!info.realPath || fs.realpathSync(info.realPath) !== info.realPath) throw new Error('File path changed');
+  const fd = fs.openSync(info.realPath, OPEN_FLAGS);
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile()) throw new Error('Not a file');
-    const maxBytes = kind === 'image' ? PREVIEW_IMAGE_MAX_BYTES : PREVIEW_MEDIA_MAX_BYTES;
-    if (stat.size > maxBytes) throw new Error('File too large');
-    let mimeType = streamMime;
-    if (kind === 'image') {
-      const headerLength = Math.min(stat.size, IMAGE_HEADER_MAX_BYTES);
-      const header = Buffer.alloc(headerLength);
-      let read = 0;
-      while (read < headerLength) {
-        const count = fs.readSync(fd, header, read, headerLength - read, read);
-        if (!count) break;
-        read += count;
-      }
-      const prefix = header.subarray(0, read);
-      const sniffed = sniffImageMime(prefix);
-      if (!sniffed) throw new Error('Unsupported image');
-      const dimensions = imageDimensions(prefix);
-      if (!dimensions) throw new Error('Invalid image');
-      if (dimensions.width * dimensions.height > PREVIEW_IMAGE_MAX_PIXELS) throw new Error('Image has too many pixels');
-      mimeType = sniffed;
-    } else {
-      const headerLength = Math.min(stat.size, 64);
-      const header = Buffer.alloc(headerLength);
-      let read = 0;
-      while (read < headerLength) {
-        const count = fs.readSync(fd, header, read, headerLength - read, read);
-        if (!count) break;
-        read += count;
-      }
-      if (!looksLikeMedia(header.subarray(0, read), ext)) throw new Error('Unsupported media file');
-    }
+    if (!stat.isFile() || stat.dev !== info.dev || stat.ino !== info.ino || stat.size !== info.size)
+      throw new Error('File changed since it was validated');
     const token = registry.mint({
-      path: real,
-      dev: stat.dev,
-      ino: stat.ino,
-      size: stat.size,
-      mimeType,
-      kind,
+      path: info.realPath,
+      dev: info.dev,
+      ino: info.ino,
+      size: info.size,
+      mimeType: info.mimeType,
+      kind: info.kind,
       maxBytes,
     });
-    return { url: previewStreamUrl(token), mimeType, sizeBytes: stat.size };
+    return { url: previewStreamUrl(token), mimeType: info.mimeType, sizeBytes: info.size };
   } finally {
     try {
       fs.closeSync(fd);
@@ -203,28 +251,4 @@ export async function issuePreviewStream(
       /* already closed */
     }
   }
-}
-
-function ascii(bytes: Buffer, offset: number, length: number): string {
-  if (offset + length > bytes.length) return '';
-  return bytes.subarray(offset, offset + length).toString('latin1');
-}
-
-/** Light magic check so a renamed text file is not streamed as media. */
-function looksLikeMedia(header: Buffer, ext: string): boolean {
-  if (!header.length) return false;
-  if (ext === 'wav') return ascii(header, 0, 4) === 'RIFF' && ascii(header, 8, 4) === 'WAVE';
-  if (ext === 'ogg' || ext === 'opus') return ascii(header, 0, 4) === 'OggS';
-  if (ext === 'flac') return ascii(header, 0, 4) === 'fLaC';
-  if (ext === 'mp4' || ext === 'm4a' || ext === 'm4v' || ext === 'mov') return ascii(header, 4, 4) === 'ftyp';
-  if (ext === 'webm')
-    return header.length >= 4 && header[0] === 0x1a && header[1] === 0x45 && header[2] === 0xdf && header[3] === 0xa3;
-  if (ext === 'mp3') {
-    if (ascii(header, 0, 3) === 'ID3') return true;
-    return header.length >= 2 && header[0] === 0xff && (header[1] & 0xe0) === 0xe0;
-  }
-  if (ext === 'aac') {
-    return header.length >= 2 && header[0] === 0xff && (header[1] & 0xf6) === 0xf0;
-  }
-  return false;
 }

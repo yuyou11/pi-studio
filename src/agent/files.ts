@@ -2,21 +2,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { TextDecoder } from 'node:util';
-import type { WorkspaceFileContent } from '../shared/protocol';
 import {
   PREVIEW_IMAGE_EXTENSIONS,
+  PREVIEW_IMAGE_HEADER_MAX_BYTES,
   PREVIEW_IMAGE_MAX_PIXELS,
   PREVIEW_INLINE_MAX_BYTES,
-  PREVIEW_MEDIA_TYPES,
   PREVIEW_TEXT_MAX_BYTES,
   imageDimensions,
   previewExtension,
   sniffImageMime,
 } from '../shared/preview';
 import { findInText, SEARCH_MAX_MATCHES, type SearchResult } from '../shared/text-search';
-
-/** Header probe budget for image dimension checks before reading full content. */
-export const IMAGE_HEADER_MAX_BYTES = 1024 * 1024;
 
 export function inside(root: string, candidate: string) {
   const relative = path.relative(root, candidate);
@@ -60,7 +56,8 @@ export async function locateSessionFile(root: string, rel: string, list: () => P
 }
 
 export interface OpenedSessionFile {
-  fd: number;
+  /** null for a directory target: no file descriptor is opened for directories. */
+  fd: number | null;
   stat: fs.Stats;
   realFile: string;
 }
@@ -86,6 +83,10 @@ export function openSessionFile(root: string, rel: string, allowedFiles: readonl
   });
   const allowed = inside(realRoot, realFile) || allowedRealFiles.some((file) => samePath(file, realFile));
   if (!allowed) throw new Error('Path outside the session');
+  // Directories (e.g. `sessions:openIn` with '.') only need the realpath containment check;
+  // opening them with a file descriptor / O_NOFOLLOW would fail on some platforms.
+  const targetStat = fs.statSync(realFile);
+  if (targetStat.isDirectory()) return { fd: null, stat: targetStat, realFile };
   // NONBLOCK prevents special files (e.g. named pipes) from hanging before fstat.
   const fd = fs.openSync(realFile, OPEN_FLAGS);
   try {
@@ -121,6 +122,7 @@ export function readOpenedFile(fd: number, stat: fs.Stats, max: number): Buffer 
 /** Bytes of a regular file in the session or an exact session output, or null when not a file or larger than `max`. */
 function readSessionBytes(root: string, rel: string, max: number, allowedFiles: readonly string[] = []): Buffer | null {
   const { fd, stat } = openSessionFile(root, rel, allowedFiles);
+  if (fd === null) return null;
   try {
     return readOpenedFile(fd, stat, max);
   } finally {
@@ -174,28 +176,6 @@ export async function searchSessionFiles(
 
 export const isImagePath = (rel: string) => PREVIEW_IMAGE_EXTENSIONS.has(previewExtension(rel));
 
-/** An audio or video file inside `root` as a data URL, for the preview player; the extension decides the type. */
-export function readSessionMedia(
-  root: string,
-  rel: string,
-  allowedFiles: readonly string[] = [],
-): { kind: 'audio' | 'video'; mimeType: string; src: string } | null {
-  const type = PREVIEW_MEDIA_TYPES[previewExtension(rel)];
-  if (!type) return null;
-  const content = readSessionBytes(root, rel, PREVIEW_INLINE_MAX_BYTES, allowedFiles);
-  return content ? { ...type, src: `data:${type.mimeType};base64,${content.toString('base64')}` } : null;
-}
-
-/** Read an exact user-entered path, without the fallback used for file mentions in chat. */
-export function readWorkspaceFile(root: string, file: string): WorkspaceFileContent {
-  const target = resolveInside(root, file);
-  if (!inside(fs.realpathSync(root), fs.realpathSync(target))) throw new Error('Path outside the session');
-  if (!fs.statSync(target).isFile()) throw new Error('Not a file');
-  if (isImagePath(file)) return { image: readSessionImage(root, file)?.src ?? null };
-  if (PREVIEW_MEDIA_TYPES[previewExtension(file)]) return { media: readSessionMedia(root, file) };
-  return { text: readSessionFile(root, file) };
-}
-
 /**
  * A raster image inside `root` as a data URL; the bytes, not the extension, decide the type.
  * SVG is never served. This inline chat path is capped at PREVIEW_INLINE_MAX_BYTES and checks
@@ -208,9 +188,10 @@ export function readSessionImage(
 ): { mimeType: string; src: string } | null {
   if (!isImagePath(rel)) return null;
   const { fd, stat } = openSessionFile(root, rel, allowedFiles);
+  if (fd === null) return null;
   try {
     if (!stat.isFile() || stat.size > PREVIEW_INLINE_MAX_BYTES) return null;
-    const header = Buffer.alloc(Math.min(stat.size, IMAGE_HEADER_MAX_BYTES));
+    const header = Buffer.alloc(Math.min(stat.size, PREVIEW_IMAGE_HEADER_MAX_BYTES));
     let headerLength = 0;
     while (headerLength < header.length) {
       const count = fs.readSync(fd, header, headerLength, header.length - headerLength, headerLength);

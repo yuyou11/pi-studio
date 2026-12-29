@@ -10,6 +10,8 @@ export const PREVIEW_INLINE_MAX_BYTES = 12 * 1024 * 1024;
 /** Text/code preview cap; also the default limit for session file search. */
 export const PREVIEW_TEXT_MAX_BYTES = 20 * 1024 * 1024;
 export const PREVIEW_IMAGE_MAX_BYTES = 100 * 1024 * 1024;
+/** Bytes read from an image header to sniff its type and dimensions. */
+export const PREVIEW_IMAGE_HEADER_MAX_BYTES = 1024 * 1024;
 /** Decoded pixel cap (decimal, not binary). */
 export const PREVIEW_IMAGE_MAX_PIXELS = 40_000_000;
 /** Audio/video stream cap (2 GiB). */
@@ -30,6 +32,7 @@ export const PREVIEW_DOCX_MAX_IMAGE_BYTES = 16 * 1024 * 1024;
 export const PREVIEW_XLSX_MAX_BYTES = 20 * 1024 * 1024;
 export const PREVIEW_XLSX_MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
 export const PREVIEW_XLSX_MAX_SHEETS = 20;
+export const PREVIEW_XLSX_MAX_SHEET_NAME_CHARS = 255;
 export const PREVIEW_XLSX_MAX_ROWS = 2000;
 export const PREVIEW_XLSX_MAX_COLS = 200;
 /** Workbook-wide cap on actual non-empty cells. */
@@ -42,6 +45,13 @@ export const PREVIEW_XLSX_CHUNK_MAX_BYTES = 6 * 1024 * 1024;
  * so a single row never has to be split across chunks.
  */
 export const PREVIEW_XLSX_MAX_CELL_CHARS = 2048;
+/** Open PDF/XLSX document handles and the worker's parsed workbooks are bounded and expire after inactivity. */
+export const PREVIEW_DOC_MAX_HANDLES = 8;
+export const PREVIEW_DOC_TTL_MS = 5 * 60 * 1000;
+/** Locally confirmed files: skipping the confirmation dialog is bounded by LRU size and a fixed TTL. */
+export const PREVIEW_LOCAL_CONFIRM_MAX = 32;
+export const PREVIEW_LOCAL_CONFIRM_TTL_MS = 30 * 60 * 1000;
+
 /** Central-directory preflight limits for OOXML archives. */
 export const PREVIEW_ZIP_MAX_ENTRIES = 20_000;
 /** An entry expanding more than this multiple of its stored size is treated as hostile. */
@@ -68,6 +78,27 @@ export type PreviewProblem =
   | { kind: 'corrupt' };
 
 export type PreviewKind = 'text' | 'image' | 'media' | 'pdf' | 'docx' | 'xlsx' | 'unsupported';
+
+/** Filesystem identity captured when the agent validates an opened file; the worker rechecks it. */
+export interface PreviewFileIdentity {
+  realPath: string;
+  dev: number;
+  ino: number;
+  size: number;
+}
+
+/** Identity and MIME of an image/media file already validated by the agent for streaming. */
+export interface PreviewStreamInfo extends PreviewFileIdentity {
+  kind: 'image' | 'media';
+  mimeType: string;
+}
+
+/** Identity and classification of a confirmed local file. `streamable` means it passed image/media checks. */
+export interface PreviewLocalInfo extends PreviewFileIdentity {
+  kind: PreviewKind;
+  mimeType: string;
+  streamable: boolean;
+}
 
 export const PREVIEW_IMAGE_EXTENSIONS: ReadonlySet<string> = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']);
 
@@ -263,6 +294,29 @@ export function imageDimensions(bytes: Uint8Array): { width: number; height: num
   }
 }
 
+/**
+ * Light magic check so a renamed text file is not streamed as media. Uses the extension to pick
+ * the container signature; an empty header never matches.
+ */
+export function looksLikeMedia(header: Uint8Array, ext: string): boolean {
+  if (!header.length) return false;
+  const a = (offset: number, length: number) => ascii(header, offset, length);
+  if (ext === 'wav') return a(0, 4) === 'RIFF' && a(8, 4) === 'WAVE';
+  if (ext === 'ogg' || ext === 'opus') return a(0, 4) === 'OggS';
+  if (ext === 'flac') return a(0, 4) === 'fLaC';
+  if (ext === 'mp4' || ext === 'm4a' || ext === 'm4v' || ext === 'mov') return a(4, 4) === 'ftyp';
+  if (ext === 'webm')
+    return header.length >= 4 && header[0] === 0x1a && header[1] === 0x45 && header[2] === 0xdf && header[3] === 0xa3;
+  if (ext === 'mp3') {
+    if (a(0, 3) === 'ID3') return true;
+    return header.length >= 2 && header[0] === 0xff && (header[1] & 0xe0) === 0xe0;
+  }
+  if (ext === 'aac') {
+    return header.length >= 2 && header[0] === 0xff && (header[1] & 0xf6) === 0xf0;
+  }
+  return false;
+}
+
 export function previewStreamUrl(token: string): string {
   return `${PREVIEW_SCHEME}://stream/${encodeURIComponent(token)}`;
 }
@@ -280,6 +334,8 @@ export interface XlsxSheetMeta {
   cols: number;
   rowsTruncated: boolean;
   colsTruncated: boolean;
+  /** Workbook-level flag: the workbook has more than PREVIEW_XLSX_MAX_SHEETS sheets. */
+  sheetsTruncated: boolean;
 }
 
 export interface XlsxChunk {
@@ -295,7 +351,6 @@ export type PreviewOpenResult =
   | {
       kind: 'image';
       revision: string;
-      sizeBytes: number;
       mimeType: string | null;
       inlineSrc: string | null;
       problem?: PreviewProblem;
@@ -303,7 +358,6 @@ export type PreviewOpenResult =
   | {
       kind: 'media';
       revision: string;
-      sizeBytes: number;
       mediaKind: 'audio' | 'video';
       mimeType: string;
       inlineSrc: string | null;
@@ -323,17 +377,22 @@ export type PreviewOpenResult =
       revision: string;
       docId: string;
       sheets: XlsxSheetMeta[];
+      sheetsTruncated: boolean;
       chunk: XlsxChunk;
       truncated: boolean;
       cellsTruncated: boolean;
       problem?: PreviewProblem;
     };
 
+/** A preview request whose `ifRevision` still matches the file's opaque revision. */
+export type PreviewUnchanged = { kind: 'unchanged'; revision: string };
+
 export type PdfPageResult =
   | { ok: true; page: number; width: number; height: number; image: string }
   | { ok: false; problem: PreviewProblem };
 
-export type PreviewOpenOptions = { maxInlineBytes?: number; sessionId?: string };
+export type PreviewOpenOptions = { maxInlineBytes?: number; sessionId?: string; ifRevision?: string };
+export type PreviewLocalFileOptions = { ifRevision?: string };
 
 /** Keep only the fixed limit and unit for renderer-facing problems. */
 export function stripPreviewProblem(problem: PreviewProblem | undefined): PreviewProblem | undefined {

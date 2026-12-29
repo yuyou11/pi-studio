@@ -1,6 +1,8 @@
 // Forked preview worker entry (ELECTRON_RUN_AS_NODE=1, bounded heap).
 // Handles PDF/DOCX/XLSX operations serially and honors cancel messages.
+import { PREVIEW_RESPONSE_MAX_BYTES } from '@shared/preview';
 import { PreviewOperationError } from './errors';
+import { estimateMessageBytes } from './message-size';
 import { createPreviewOperations, type PreviewWorkerMethod } from './operations';
 
 interface Request {
@@ -33,7 +35,17 @@ async function pump() {
       current = request;
       try {
         const value = await operations.handle(request.method, request.args);
-        if (!canceled.delete(request.id)) send({ type: 'result', id: request.id, ok: true, value });
+        if (!canceled.delete(request.id)) {
+          if (estimateMessageBytes(value, PREVIEW_RESPONSE_MAX_BYTES) > PREVIEW_RESPONSE_MAX_BYTES)
+            send({
+              type: 'result',
+              id: request.id,
+              ok: false,
+              error: 'Preview result exceeds the IPC size cap',
+              code: 'corrupt',
+            });
+          else send({ type: 'result', id: request.id, ok: true, value });
+        }
       } catch (err) {
         const code = err instanceof PreviewOperationError ? err.code : undefined;
         const message = err instanceof Error ? err.message : String(err);

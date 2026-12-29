@@ -202,18 +202,16 @@ import {
   type FileSnapshot,
   type UndoRecord,
 } from './session-undo';
-import { previewKindOf, type PreviewOpenOptions } from '@shared/preview';
+import type {
+  PreviewLocalFileOptions,
+  PreviewLocalInfo,
+  PreviewOpenOptions,
+  PreviewStreamInfo,
+  PreviewUnchanged,
+  PreviewOpenResult,
+} from '@shared/preview';
 import { PreviewService } from './previews/service';
-import {
-  locateSessionFile,
-  openSessionFile,
-  readSessionFile,
-  readSessionImage,
-  readSessionMedia,
-  readWorkspaceFile,
-  resolveSessionPath,
-  searchSessionFiles,
-} from './files';
+import { locateSessionFile, openSessionFile, readSessionImage, resolveSessionPath, searchSessionFiles } from './files';
 import * as git from './git';
 import { ModelAdmin } from './model-admin';
 import { IDLE_FIRST_MS, type PrPending } from './pr-watch';
@@ -3710,30 +3708,31 @@ export class SessionHub {
     return { cwd, allowed, path: resolveSessionPath(cwd, located, allowed) };
   }
 
-  async readFile(id: string, rel: string) {
-    const { cwd, allowed, path: target } = await this.sessionTarget(id, rel);
-    return readSessionFile(cwd, target, allowed);
-  }
-  workspaceFile(id: string, file: string) {
-    return readWorkspaceFile(this.meta(id).cwd, file);
-  }
   async search(id: string, query: string, caseSensitive: boolean) {
     const cwd = this.meta(id).cwd;
     return searchSessionFiles(cwd, await git.listFiles(cwd), query, caseSensitive);
-  }
-  async readMedia(id: string, rel: string) {
-    const { cwd, allowed, path: target } = await this.sessionTarget(id, rel);
-    return readSessionMedia(cwd, target, allowed);
   }
   async readImage(id: string, rel: string) {
     const { cwd, allowed, path: target } = await this.sessionTarget(id, rel);
     return readSessionImage(cwd, target, allowed);
   }
   /** Open a preview for a session file; heavy formats are parsed in the bounded worker. */
-  async previewOpen(id: string, rel: string, options: { maxInlineBytes?: number } = {}) {
-    const { cwd, allowed, path: target } = await this.sessionTarget(id, rel);
+  async previewOpen(
+    id: string,
+    rel: string,
+    options: PreviewOpenOptions = {},
+  ): Promise<PreviewOpenResult | PreviewUnchanged> {
+    let target: { cwd: string; allowed: string[]; path: string };
+    try {
+      target = await this.sessionTarget(id, rel);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException | null)?.code;
+      if (code === 'ENOENT' || (err as Error | null)?.message === 'Path outside the session')
+        return this.previews.problemForPath(rel);
+      throw err;
+    }
     const openOptions: PreviewOpenOptions = { ...options, sessionId: id };
-    return this.previews.openSessionFile(cwd, target, allowed, openOptions);
+    return this.previews.openSessionFile(target.cwd, target.path, target.allowed, openOptions);
   }
   previewPage(id: string, docId: string, page: number) {
     return this.previews.previewPage(id, docId, page);
@@ -3745,15 +3744,20 @@ export class SessionHub {
     this.previews.previewClose(id, docId);
   }
   /** Preview a local file already confirmed by main; null when it cannot be read. */
-  previewFile(file: string) {
-    return this.previews.openLocalFile(file);
+  previewFile(
+    file: string,
+    options: PreviewLocalFileOptions = {},
+  ): Promise<PreviewOpenResult | PreviewUnchanged | null> {
+    return this.previews.openLocalFile(file, options);
   }
-  /** Resolve a session image/media file for main's local stream protocol. */
-  async previewStreamInfo(id: string, rel: string): Promise<{ path: string; kind: 'image' | 'media' }> {
-    const path = await this.resolvePath(id, rel);
-    const kind = previewKindOf(path);
-    if (kind !== 'image' && kind !== 'media') throw new Error('Not a streamable preview file');
-    return { path, kind };
+  /** Agent-validated identity/mime of a confirmed local file for main's LRU and stream grants. */
+  previewLocalInfo(file: string): PreviewLocalInfo | null {
+    return this.previews.localFileInfo(file);
+  }
+  /** Resolve a session image/media file for main's local stream protocol with its validated identity. */
+  async previewStreamInfo(id: string, rel: string): Promise<PreviewStreamInfo> {
+    const { cwd, allowed, path: target } = await this.sessionTarget(id, rel);
+    return this.previews.sessionStreamInfo(cwd, target, allowed);
   }
   /** Absolute path of a session file, or an exact file this session operated on, for main to open or reveal. */
   async resolvePath(id: string, rel: string) {
@@ -3763,7 +3767,7 @@ export class SessionHub {
       try {
         return opened.realFile;
       } finally {
-        fs.closeSync(opened.fd);
+        if (opened.fd !== null) fs.closeSync(opened.fd);
       }
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === 'ENOENT') return target;

@@ -23,6 +23,7 @@ process.on('message', (msg) => {
   }
   if (msg.method === 'xlsxOpen') {
     if (msg.args[0] === 'hang') return;
+    if (msg.args[0] === 'big') return reply('x'.repeat(500));
     return reply({ ok: true, pid: process.pid, arg: msg.args[0] });
   }
 });
@@ -95,6 +96,26 @@ describe('ForkPreviewWorker', () => {
       await new Promise((resolve) => setTimeout(resolve, 160));
       const after = await worker.request<{ pid: number }>('pdfOpen', ['d', '/tmp/x.pdf']);
       expect(typeof after.pid).toBe('number');
+    } finally {
+      worker.dispose();
+    }
+  });
+
+  it('rejects an oversized worker reply before it can flood the host', async () => {
+    const worker = new ForkPreviewWorker({
+      workerPath: fakeWorker,
+      timeoutMs: 500,
+      idleMs: 5000,
+      maxMessageBytes: 200,
+    });
+    try {
+      await expect(worker.request('xlsxOpen', ['big'])).rejects.toMatchObject({
+        message: /exceeds the IPC size cap/,
+        code: 'corrupt',
+      });
+      // The child stays usable for the next bounded request.
+      const next = await worker.request<{ pid: number }>('pdfOpen', ['d', '/tmp/x.pdf']);
+      expect(typeof next.pid).toBe('number');
     } finally {
       worker.dispose();
     }

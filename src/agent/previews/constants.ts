@@ -1,18 +1,16 @@
-// Agent-private preview constants: worker lifecycle, document handle cache and page cache.
+// Agent-private preview constants: worker lifecycle, page cache and chunk metadata.
+// Shared preview caps/limits live in `src/shared/preview.ts`.
 
 /** A hung PDF/DOCX/XLSX parse kills the worker and rejects pending calls. */
 export const PREVIEW_WORKER_TIMEOUT_MS = 30_000;
 export const PREVIEW_WORKER_CANCEL_GRACE_MS = 2_000;
 export const PREVIEW_WORKER_IDLE_MS = 60_000;
-export const PREVIEW_WORKER_HEAP_MB = 512;
+/**
+ * Worker V8 heap cap. A PDF may be up to 200 MiB; the worker reads it once into a Uint8Array view
+ * (no Buffer copy), then pdf.js keeps its own parsed structures, CMap/font data and page canvas.
+ * 768 MiB leaves headroom for that without letting a runaway parse take down the host.
+ */
+export const PREVIEW_WORKER_HEAP_MB = 768;
 
-/** Open PDF/XLSX handles are bounded and expire after inactivity. */
-export const PREVIEW_DOC_MAX_HANDLES = 8;
-export const PREVIEW_DOC_TTL_MS = 5 * 60 * 1000;
 /** Rendered PDF page data-URL cache. */
 export const PREVIEW_PDF_PAGE_CACHE_MAX_BYTES = 16 * 1024 * 1024;
-
-/** Read at most this much of an image before sizing it from the header. */
-export const PREVIEW_IMAGE_HEADER_MAX_BYTES = 1024 * 1024;
-/** Reserve a little room for chunk metadata under the 6 MiB response cap. */
-export const PREVIEW_XLSX_CHUNK_META_HEADROOM_BYTES = 4096;

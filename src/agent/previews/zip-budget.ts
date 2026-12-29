@@ -1,5 +1,6 @@
-// Central-directory-only ZIP preflight for OOXML previews. Never decompresses anything:
-// a hostile archive cannot make the worker allocate its declared expansion.
+// Central-directory preflight plus a bounded actual-expansion check for OOXML previews.
+// The central directory declares sizes/offsets; the second pass verifies local headers and
+// inflates each entry under a hard cap so a forged declaration cannot smuggle a zip bomb past it.
 import zlib from 'node:zlib';
 import { PREVIEW_ZIP_MAX_COMPRESSION_RATIO, PREVIEW_ZIP_MAX_ENTRIES } from '@shared/preview';
 
@@ -127,7 +128,77 @@ function findDirectory(buffer: Buffer): { offset: number; size: number; count: n
   return { offset, size, count };
 }
 
-/** Read and validate the central directory without extracting any entry. */
+/**
+ * Verify the local header matches the central directory and return the entry's data offset.
+ * A swapped local header (different method, name or sizes) is rejected before inflating.
+ */
+function verifyLocalHeader(buffer: Buffer, entry: ZipEntryInfo): number {
+  need(buffer, entry.offset, LOCAL_HEADER_SIZE);
+  if (buffer.readUInt32LE(entry.offset) !== LOCAL_SIGNATURE)
+    throw new ZipBudgetError('corrupt', `Broken local header for ${entry.name}`);
+  const flags = buffer.readUInt16LE(entry.offset + 6);
+  if (flags & 0x0001) throw new ZipBudgetError('encrypted', 'Encrypted ZIP entry');
+  const method = buffer.readUInt16LE(entry.offset + 8);
+  if (method !== entry.method) throw new ZipBudgetError('corrupt', `Local method differs for ${entry.name}`);
+  const nameLength = buffer.readUInt16LE(entry.offset + 26);
+  const extraLength = buffer.readUInt16LE(entry.offset + 28);
+  need(buffer, entry.offset + LOCAL_HEADER_SIZE, nameLength + extraLength);
+  const name = decodeName(buffer, entry.offset + LOCAL_HEADER_SIZE, nameLength, (flags & 0x800) !== 0);
+  if (name !== entry.name) throw new ZipBudgetError('corrupt', `Local name differs for ${entry.name}`);
+  const localCompressed = buffer.readUInt32LE(entry.offset + 18);
+  const localSize = buffer.readUInt32LE(entry.offset + 22);
+  const dataDescriptor = (flags & 0x0008) !== 0;
+  if (localCompressed !== 0xffffffff && localSize !== 0xffffffff) {
+    if (!dataDescriptor) {
+      if (localCompressed !== entry.compressedSize || localSize !== entry.size)
+        throw new ZipBudgetError('corrupt', `Local sizes differ for ${entry.name}`);
+    } else if (
+      (localCompressed !== 0 && localCompressed !== entry.compressedSize) ||
+      (localSize !== 0 && localSize !== entry.size)
+    ) {
+      throw new ZipBudgetError('corrupt', `Local sizes differ for ${entry.name}`);
+    }
+  }
+  return entry.offset + LOCAL_HEADER_SIZE + nameLength + extraLength;
+}
+
+/** Inflate every entry once under a hard output cap and confirm actual sizes match the directory. */
+function verifyExpansion(buffer: Buffer, entries: ZipEntryInfo[], maxUncompressedBytes: number): void {
+  let actualBytes = 0;
+  for (const entry of entries) {
+    const dataAt = verifyLocalHeader(buffer, entry);
+    need(buffer, dataAt, entry.compressedSize);
+    if (entry.method === ZIP_METHOD_STORED) {
+      if (entry.compressedSize !== entry.size)
+        throw new ZipBudgetError('corrupt', `Stored entry ${entry.name} has mismatched sizes`);
+      const expanded = entry.compressedSize;
+      actualBytes += expanded;
+      if (!Number.isSafeInteger(actualBytes) || actualBytes > maxUncompressedBytes)
+        throw new ZipBudgetError('uncompressed', 'ZIP uncompressed size exceeds the preview budget');
+      continue;
+    }
+    const remaining = maxUncompressedBytes - actualBytes;
+    if (remaining < 0) throw new ZipBudgetError('uncompressed', 'ZIP uncompressed size exceeds the preview budget');
+    // Stop one byte past the declared size: an inflated entry longer than declared is a lie.
+    const cap = Math.max(1, Math.min(remaining, entry.size + 1));
+    let expanded: number;
+    try {
+      const inflated = zlib.inflateRawSync(buffer.subarray(dataAt, dataAt + entry.compressedSize), {
+        maxOutputLength: cap,
+      });
+      expanded = inflated.length;
+    } catch {
+      throw new ZipBudgetError('corrupt', `Cannot inflate ${entry.name} within its declared size`);
+    }
+    if (expanded !== entry.size)
+      throw new ZipBudgetError('corrupt', `Entry ${entry.name} actual size differs from its declaration`);
+    actualBytes += expanded;
+    if (!Number.isSafeInteger(actualBytes) || actualBytes > maxUncompressedBytes)
+      throw new ZipBudgetError('uncompressed', 'ZIP uncompressed size exceeds the preview budget');
+  }
+}
+
+/** Read and validate the central directory, then verify every entry's actual expansion. */
 export function checkZipBudget(buffer: Buffer, limits: ZipBudgetLimits): ZipBudgetResult {
   const maxEntries = limits.maxEntries ?? PREVIEW_ZIP_MAX_ENTRIES;
   const maxRatio = limits.maxCompressionRatio ?? PREVIEW_ZIP_MAX_COMPRESSION_RATIO;
@@ -137,6 +208,7 @@ export function checkZipBudget(buffer: Buffer, limits: ZipBudgetLimits): ZipBudg
   need(buffer, directory.offset, directory.size);
   const directoryBuffer = buffer.subarray(directory.offset, directory.offset + directory.size);
   const entries = new Map<string, ZipEntryInfo>();
+  const allEntries: ZipEntryInfo[] = [];
   let at = 0;
   let uncompressedBytes = 0;
   for (let i = 0; i < directory.count; i++) {
@@ -173,9 +245,11 @@ export function checkZipBudget(buffer: Buffer, limits: ZipBudgetLimits): ZipBudg
       if (entry.compressedSize === 0 || entry.size / entry.compressedSize > maxRatio)
         throw new ZipBudgetError('ratio', `Zip entry ${name} has an extreme compression ratio`);
     }
+    allEntries.push(entry);
     if (!name.endsWith('/')) entries.set(name, entry);
     at += CENTRAL_HEADER_SIZE + nameLength + extraLength + commentLength;
   }
+  verifyExpansion(buffer, allEntries, limits.maxUncompressedBytes);
   return { entries, entryCount: directory.count, uncompressedBytes };
 }
 
@@ -184,17 +258,12 @@ export function readZipEntry(buffer: Buffer, budget: ZipBudgetResult, name: stri
   const entry = budget.entries.get(name);
   if (!entry) return null;
   if (entry.size > maxBytes) throw new ZipBudgetError('uncompressed', `${name} exceeds the read budget`);
-  need(buffer, entry.offset, LOCAL_HEADER_SIZE);
-  if (buffer.readUInt32LE(entry.offset) !== LOCAL_SIGNATURE)
-    throw new ZipBudgetError('corrupt', `Broken local header for ${name}`);
-  const nameLength = buffer.readUInt16LE(entry.offset + 26);
-  const extraLength = buffer.readUInt16LE(entry.offset + 28);
-  const dataAt = entry.offset + LOCAL_HEADER_SIZE + nameLength + extraLength;
+  const dataAt = verifyLocalHeader(buffer, entry);
   need(buffer, dataAt, entry.compressedSize);
   const raw = buffer.subarray(dataAt, dataAt + entry.compressedSize);
   if (entry.method === ZIP_METHOD_STORED) {
-    if (raw.length < entry.size) throw new ZipBudgetError('corrupt', `Truncated entry ${name}`);
-    return raw.subarray(0, entry.size);
+    if (raw.length !== entry.size) throw new ZipBudgetError('corrupt', `Truncated entry ${name}`);
+    return raw;
   }
   let inflated: Buffer;
   try {

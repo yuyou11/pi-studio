@@ -68,21 +68,39 @@ export function serveFileRange(request: Request, filePath: string, options: Stre
       closeFd(options.fd);
       return new Response(null, { status: 206, headers });
     }
-    const stream = Readable.toWeb(
-      createReadStream(filePath, {
-        fd: options.fd,
-        autoClose: true,
-        start: parsed.start,
-        end: parsed.end,
-      }),
-    ) as ReadableStream;
-    return new Response(stream, { status: 206, headers });
+    const fileStream = createReadStream(filePath, {
+      fd: options.fd,
+      autoClose: true,
+      start: parsed.start,
+      end: parsed.end,
+    });
+    try {
+      const stream = Readable.toWeb(fileStream) as ReadableStream;
+      return new Response(stream, { status: 206, headers });
+    } catch (err) {
+      fileStream.destroy();
+      closeFd(options.fd);
+      throw err;
+    }
   }
   headers.set('content-length', String(options.size));
-  if (request.method === 'HEAD') {
+  if (request.method === 'HEAD' || options.size <= 0) {
     closeFd(options.fd);
     return new Response(null, { status: 200, headers });
   }
-  const stream = Readable.toWeb(createReadStream(filePath, { fd: options.fd, autoClose: true })) as ReadableStream;
-  return new Response(stream, { status: 200, headers });
+  // Bind the full-file stream to the validated size so a growing file cannot stream past it.
+  const fileStream = createReadStream(filePath, {
+    fd: options.fd,
+    autoClose: true,
+    start: 0,
+    end: options.size - 1,
+  });
+  try {
+    const stream = Readable.toWeb(fileStream) as ReadableStream;
+    return new Response(stream, { status: 200, headers });
+  } catch (err) {
+    fileStream.destroy();
+    closeFd(options.fd);
+    throw err;
+  }
 }
