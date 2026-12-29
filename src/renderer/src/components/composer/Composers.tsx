@@ -31,6 +31,7 @@ import { useT } from '@/lib/i18n';
 import { useShallow } from 'zustand/react/shallow';
 import { fmtTokPerSec, fname } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { selectablePersonas } from '@shared/personas';
 import {
   addWorkFolder,
   addProject,
@@ -156,12 +157,14 @@ function Chip({ children, className, title, ...props }: React.ComponentProps<'bu
 /** The persona card the next new session adopts; "No persona" keeps the plain assistant. */
 function PersonaPicker() {
   const t = useT();
-  const personas = useApp((st) => st.personas ?? []);
+  const allPersonas = useApp((st) => st.personas ?? []);
+  const teams = useApp((st) => st.personaTeams ?? []);
+  const personas = selectablePersonas(allPersonas, teams);
   const personaId = useApp((st) => st.prefs.personaId);
-  const current = personas.find((p) => p.id === personaId);
+  const current = allPersonas.find((p) => p.id === personaId);
   useEffect(() => {
-    if (!personas.length) void loadPersonas();
-  }, [personas.length]);
+    if (!allPersonas.length) void loadPersonas();
+  }, [allPersonas.length]);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

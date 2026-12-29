@@ -67,6 +67,7 @@ import { openWorkspaceTabs, type WorkspaceTabsSource } from '@/store/layout';
 import { hasThinking } from '@/store/transcript';
 import type { ItemOf, SessionView, WorkspaceTab } from '@/store/types';
 import { MAX_SESSION_TITLE, type OutputStyle, type SessionMeta, type WorkIdea } from '@shared/protocol';
+import { selectablePersonas } from '@shared/personas';
 import { RecentArtifacts } from '@/artifacts/RecentArtifacts';
 import { SidebarToggle } from './Sidebar';
 import { Inbox } from './Inbox';
@@ -130,7 +131,9 @@ function SessionMenu({
 }) {
   const t = useT();
   const view = useApp((st) => st.prefs.viewMode);
-  const personas = useApp((st) => st.personas ?? []);
+  const allPersonas = useApp((st) => st.personas ?? []);
+  const teams = useApp((st) => st.personaTeams ?? []);
+  const personas = selectablePersonas(allPersonas, teams);
   const viewHint = useShortcutHint('view');
   const [open, setOpen] = useState(false);
   const hasThoughts = useApp((st) => open && hasThinking(st.sessions[sid]));
@@ -138,8 +141,8 @@ function SessionMenu({
   const [at, setAt] = useState({ x: 0, y: 0 });
   // The picker is a fallback: the host's `personas` signal keeps the list fresh while the menu is open.
   useEffect(() => {
-    if (open && !personas.length) void loadPersonas();
-  }, [open, personas.length]);
+    if (open && !allPersonas.length) void loadPersonas();
+  }, [open, allPersonas.length]);
   const onClick = (e: MouseEvent<HTMLElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     // A keyboard "click" has no pointer position.

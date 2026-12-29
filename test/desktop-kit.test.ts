@@ -698,6 +698,7 @@ describe('Persona management injection', () => {
               name: 'Research team',
               leadId: 'persona-lead',
               memberIds: ['persona-lead', member.id],
+              hideMembers: false,
               createdAt: 0,
               updatedAt: 0,
             },

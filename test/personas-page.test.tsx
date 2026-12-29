@@ -58,6 +58,7 @@ it('drags a persona card into a team and saves the new member list', async () =>
     name: 'Lab',
     leadId: lead.id,
     memberIds: [lead.id],
+    hideMembers: false,
     createdAt: 1,
     updatedAt: 1,
   };
@@ -104,6 +105,7 @@ it('creates a persona directly inside a team and adds it to the team', async () 
     name: 'Lab',
     leadId: lead.id,
     memberIds: [lead.id],
+    hideMembers: false,
     createdAt: 1,
     updatedAt: 1,
   };
@@ -133,6 +135,67 @@ it('creates a persona directly inside a team and adds it to the team', async () 
     expect(invoke).toHaveBeenCalledWith(
       'personas:saveTeam',
       expect.objectContaining({ id: 'team-lab', memberIds: [lead.id, expect.any(String)] }),
+    ),
+  );
+});
+
+it('toggles hiding the non-lead members from the conversation persona pickers', async () => {
+  const lead = customPersona('persona-lead', 'Lead');
+  const team = {
+    id: 'team-lab',
+    name: 'Lab',
+    leadId: lead.id,
+    memberIds: [lead.id],
+    hideMembers: false,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  invoke.mockImplementation(async (channel: string, payload: any) => {
+    if (channel === 'personas:list') return [systemPersona(), lead];
+    if (channel === 'personas:teams') return [team];
+    if (channel === 'personas:saveTeam') return payload;
+    return null;
+  });
+  render(
+    <TooltipProvider>
+      <PersonasPage />
+    </TooltipProvider>,
+  );
+  const region = await screen.findByRole('region', { name: 'Lab' });
+  const toggle = within(region).getByRole('switch', { name: 'Hide other members in chats' });
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(toggle);
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      'personas:saveTeam',
+      expect.objectContaining({ id: 'team-lab', hideMembers: true }),
+    ),
+  );
+});
+
+it('sets hideMembers while creating a team', async () => {
+  const lead = customPersona('persona-lead', 'Lead');
+  invoke.mockImplementation(async (channel: string, payload: any) => {
+    if (channel === 'personas:list') return [systemPersona(), lead];
+    if (channel === 'personas:teams') return [];
+    if (channel === 'personas:saveTeam') return payload;
+    return null;
+  });
+  render(
+    <TooltipProvider>
+      <PersonasPage />
+    </TooltipProvider>,
+  );
+  fireEvent.click(await screen.findByRole('button', { name: 'New team' }));
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Team name' }), { target: { value: 'Squad' } });
+  const toggle = screen.getByRole('switch', { name: 'Hide other members in chats' });
+  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  fireEvent.click(toggle);
+  fireEvent.click(screen.getByRole('button', { name: 'Create team' }));
+  await waitFor(() =>
+    expect(invoke).toHaveBeenCalledWith(
+      'personas:saveTeam',
+      expect.objectContaining({ name: 'Squad', hideMembers: true }),
     ),
   );
 });

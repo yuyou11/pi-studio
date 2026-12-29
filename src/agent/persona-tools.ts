@@ -50,7 +50,7 @@ function describeTeam(team: PersonaTeam, personas: PersonaCard[]): string {
   };
   return `- ${team.id} · ${team.name}\n  lead: ${name(team.leadId)}\n  members: ${
     team.memberIds.length ? team.memberIds.map((id) => `${name(id)}`).join(', ') : '(none)'
-  }`;
+  }\n  hide_members: ${team.hideMembers ? 'true' : 'false'}`;
 }
 
 export function registerPersonaTool(pi: ExtensionAPI, host: PersonaManageHost): void {
@@ -62,6 +62,7 @@ export function registerPersonaTool(pi: ExtensionAPI, host: PersonaManageHost): 
     description:
       'List, create, edit and delete persona cards and persona teams. Use `list` first to see ids and current fields. ' +
       'A team has a name, an optional lead persona and member personas; the lead persona can hand its team members to subagents in conversation. ' +
+      'Set hide_members to hide the non-lead members from the conversation persona pickers. ' +
       'Only available in a session using the Pi-studio系统助手 system persona.',
     promptSnippet: 'Manage persona cards and persona teams',
     promptGuidelines: [
@@ -88,6 +89,9 @@ export function registerPersonaTool(pi: ExtensionAPI, host: PersonaManageHost): 
       ),
       member_ids: Type.Optional(
         Type.Array(Type.String(), { description: 'save_team: complete ordered list of member persona ids' }),
+      ),
+      hide_members: Type.Optional(
+        Type.Boolean({ description: 'save_team: hide non-lead members from the conversation persona pickers' }),
       ),
     }),
     annotations: { destructiveHint: true },
@@ -161,6 +165,7 @@ export function registerPersonaTool(pi: ExtensionAPI, host: PersonaManageHost): 
             name: p.name === undefined ? (existing?.name ?? '') : p.name,
             leadId,
             memberIds,
+            hideMembers: p.hide_members === undefined ? existing?.hideMembers : p.hide_members,
           });
           return text(`Saved persona team ${saved.id} (${saved.name}).`, { team: saved });
         }

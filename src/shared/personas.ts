@@ -68,6 +68,11 @@ export interface PersonaTeam {
   leadId: string | null;
   /** Persona cards in the team, in the order shown. The lead is always a member. */
   memberIds: string[];
+  /**
+   * Hide the members other than the lead from the conversation persona pickers. The members stay
+   * available to the lead as subagent identities, and still appear on the Personas page.
+   */
+  hideMembers: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -78,6 +83,8 @@ export interface PersonaTeamDraft {
   name: string;
   leadId: string | null;
   memberIds: string[];
+  /** Omitted keeps the stored value (false for a new team). */
+  hideMembers?: boolean;
 }
 
 export const PERSONA_TEAM_LIMITS = {
@@ -90,6 +97,22 @@ export const PERSONA_MANAGE_TOOL = 'pidesk_persona_manage';
 
 /** Stable subagent name for a persona assigned by a team lead. */
 export const personaAgentName = (personaId: string) => `persona-${personaId}`;
+
+/**
+ * Personas offered when a conversation picks one: a team with `hideMembers` hides its non-lead
+ * members. A persona that leads any such team stays visible, even if it is also in another team.
+ */
+export function selectablePersonas(personas: readonly PersonaCard[], teams: readonly PersonaTeam[]): PersonaCard[] {
+  const hidden = new Set<string>();
+  const leads = new Set<string>();
+  for (const team of teams) {
+    if (!team.hideMembers) continue;
+    if (team.leadId) leads.add(team.leadId);
+    for (const id of team.memberIds) if (id !== team.leadId) hidden.add(id);
+  }
+  for (const id of leads) hidden.delete(id);
+  return personas.filter((persona) => !hidden.has(persona.id));
+}
 
 /**
  * The built-in Pi-studio helper. It ships with the app (not personas.json), cannot be edited or

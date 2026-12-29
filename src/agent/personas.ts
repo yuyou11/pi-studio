@@ -68,6 +68,7 @@ export class PersonaBook {
           name: team.name,
           leadId,
           memberIds,
+          hideMembers: team.hideMembers === true,
           createdAt: typeof team.createdAt === 'number' ? team.createdAt : 0,
           updatedAt: typeof team.updatedAt === 'number' ? team.updatedAt : 0,
         };
@@ -95,6 +96,7 @@ export class PersonaBook {
       name,
       leadId,
       memberIds,
+      hideMembers: draft.hideMembers ?? existing?.hideMembers ?? false,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     };

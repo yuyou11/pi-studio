@@ -44,6 +44,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { call, errText } from '@/lib/api';
 import { useT } from '@/lib/i18n';
@@ -304,7 +305,7 @@ function TeamPanel({
   team: PersonaTeam;
   personas: PersonaCard[];
   draggingId: string | null;
-  onUpdate: (patch: { name?: string; leadId?: string | null; memberIds?: string[] }) => void;
+  onUpdate: (patch: { name?: string; leadId?: string | null; memberIds?: string[]; hideMembers?: boolean }) => void;
   onDelete: () => void;
   onAssign: (personaId: string) => void;
   onRemoveMember: (personaId: string) => void;
@@ -418,6 +419,17 @@ function TeamPanel({
             className="w-full"
           />
           <span className="text-[11px]">{t('personas.team.leadHint')}</span>
+        </div>
+        <div className="flex items-center justify-between gap-3 text-xs text-muted-foreground">
+          <span className="min-w-0">
+            <span className="block">{t('personas.team.hideMembers')}</span>
+            <span className="mt-0.5 block text-[11px]">{t('personas.team.hideMembersHint')}</span>
+          </span>
+          <Switch
+            checked={team.hideMembers}
+            aria-label={t('personas.team.hideMembers')}
+            onCheckedChange={(hideMembers) => onUpdate({ hideMembers })}
+          />
         </div>
       </header>
 
@@ -537,6 +549,7 @@ function TeamDialog({
   const t = useT();
   const [name, setName] = useState('');
   const [leadId, setLeadId] = useState<string | null>(null);
+  const [hideMembers, setHideMembers] = useState(false);
   const [saving, setSaving] = useState(false);
   const save = async () => {
     const trimmed = name.trim();
@@ -551,6 +564,7 @@ function TeamDialog({
         name: trimmed,
         leadId,
         memberIds: leadId ? [leadId] : [],
+        hideMembers,
       });
       toast.success(t('personas.team.saved'));
       onCreated(team);
@@ -584,6 +598,19 @@ function TeamDialog({
             <LeadSelect personas={personas} value={leadId} onChange={setLeadId} className="w-full" />
             <span className="text-xs font-normal text-muted-foreground">{t('personas.team.leadHint')}</span>
           </label>
+          <div className="flex items-center justify-between gap-3 text-sm">
+            <span className="min-w-0">
+              <span className="block font-medium">{t('personas.team.hideMembers')}</span>
+              <span className="mt-0.5 block text-xs font-normal text-muted-foreground">
+                {t('personas.team.hideMembersHint')}
+              </span>
+            </span>
+            <Switch
+              checked={hideMembers}
+              aria-label={t('personas.team.hideMembers')}
+              onCheckedChange={setHideMembers}
+            />
+          </div>
         </div>
         <DialogFooter>
           <Button variant="ghost" onClick={onClose}>
@@ -833,7 +860,7 @@ export function PersonasPage() {
 
   const updateTeam = async (
     team: PersonaTeam,
-    patch: { name?: string; leadId?: string | null; memberIds?: string[] },
+    patch: { name?: string; leadId?: string | null; memberIds?: string[]; hideMembers?: boolean },
   ) => {
     try {
       await call('personas:saveTeam', {
@@ -841,6 +868,7 @@ export function PersonasPage() {
         name: patch.name ?? team.name,
         leadId: patch.leadId !== undefined ? patch.leadId : team.leadId,
         memberIds: patch.memberIds ?? team.memberIds,
+        hideMembers: patch.hideMembers !== undefined ? patch.hideMembers : team.hideMembers,
       });
     } catch (err) {
       toast.error(errText(err));

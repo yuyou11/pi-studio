@@ -15,6 +15,7 @@ import {
   isSystemPersona,
   personaPreview,
   personaPromptParts,
+  selectablePersonas,
   systemPersona,
   type PersonaCard,
 } from '../src/shared/personas';
@@ -277,6 +278,23 @@ describe('persona teams', () => {
     expect(store.teams()).toHaveLength(1);
   });
 
+  it('stores whether the team hides its non-lead members', () => {
+    const { book: store } = book();
+    store.save(draft({ id: 'persona-lead', name: 'Lead' }));
+    store.save(draft({ id: 'persona-member', name: 'Member' }));
+    const team = store.saveTeam({
+      id: 'team-one',
+      name: 'Research',
+      leadId: 'persona-lead',
+      memberIds: ['persona-lead', 'persona-member'],
+      hideMembers: true,
+    });
+    expect(team.hideMembers).toBe(true);
+    expect(store.teams()[0].hideMembers).toBe(true);
+    const renamed = store.saveTeam({ id: 'team-one', name: 'Renamed', leadId: 'persona-lead', memberIds: [] });
+    expect(renamed.hideMembers).toBe(true);
+  });
+
   it('removes the persona from teams and clears it as lead when the card is deleted', () => {
     const { book: store } = book();
     store.save(draft({ id: 'persona-lead', name: 'Lead' }));
@@ -293,6 +311,38 @@ describe('persona teams', () => {
     expect(store.teams()[0].memberIds).toEqual([]);
     store.removeTeam('team-one');
     expect(store.teams()).toEqual([]);
+  });
+});
+
+describe('selectablePersonas', () => {
+  const lead = card({ id: 'persona-lead', name: 'Lead' });
+  const member = card({ id: 'persona-member', name: 'Member' });
+  const other = card({ id: 'persona-other', name: 'Other' });
+  const team = (hideMembers: boolean, leadId: string | null = lead.id) => ({
+    id: 'team-one',
+    name: 'Research',
+    leadId,
+    memberIds: [lead.id, member.id],
+    hideMembers,
+    createdAt: 0,
+    updatedAt: 0,
+  });
+
+  it('hides only the non-lead members of a team that opts in', () => {
+    expect(selectablePersonas([lead, member, other], [team(true)]).map((item) => item.id)).toEqual([lead.id, other.id]);
+    expect(selectablePersonas([lead, member, other], [team(false)]).map((item) => item.id)).toEqual([
+      lead.id,
+      member.id,
+      other.id,
+    ]);
+  });
+
+  it('keeps a persona that leads another hiding team visible', () => {
+    const leading = { ...team(true), id: 'team-two', leadId: member.id, memberIds: [member.id] };
+    expect(selectablePersonas([lead, member], [team(true), leading]).map((item) => item.id)).toEqual([
+      lead.id,
+      member.id,
+    ]);
   });
 });
 

@@ -25,6 +25,11 @@ export const personas = defineMessages({
     en: 'The lead can assign the other members to subagents in conversation.',
     zh: '主理人格可以将团队其他人格赋予对话中创建的子代理。',
   },
+  'personas.team.hideMembers': { en: 'Hide other members in chats', zh: '在对话中隐藏其他成员' },
+  'personas.team.hideMembersHint': {
+    en: 'Only the lead persona is offered when picking one.',
+    zh: '选择人格时只显示主理人格。',
+  },
   'personas.team.create': { en: 'Create team', zh: '创建团队' },
   'personas.team.delete': { en: 'Delete team', zh: '删除团队' },
   'personas.team.deleteTitle': { en: 'Delete "{name}"?', zh: '删除团队「{name}」？' },

@@ -57,9 +57,14 @@ describe('pidesk_persona_manage', () => {
       name: 'Research team',
       lead_id: SYSTEM_PERSONA_ID,
       member_ids: [SYSTEM_PERSONA_ID, id],
+      hide_members: true,
     });
     const teamId = team.details.team.id as string;
+    expect(team.details.team.hideMembers).toBe(true);
     expect(book.teamsLedBy(SYSTEM_PERSONA_ID)[0].members.map((card) => card.id)).toEqual([id]);
+
+    await tool.execute('c4b', { action: 'save_team', id: teamId, name: 'Research team' });
+    expect(book.teams().find((item) => item.id === teamId)?.hideMembers).toBe(true);
 
     const inTeam = await tool.execute('c5', {
       action: 'save_persona',
