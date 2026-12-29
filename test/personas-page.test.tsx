@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { invoke } from './renderer-dom';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { PersonasPage } from '@/personas/PersonasPage';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { systemPersona } from '@shared/personas';
@@ -171,6 +171,58 @@ it('toggles hiding the non-lead members from the conversation persona pickers', 
       expect.objectContaining({ id: 'team-lab', hideMembers: true }),
     ),
   );
+});
+
+it("keeps a team's members in one horizontal row with a fade and expands the hidden ones downward", async () => {
+  const lead = customPersona('persona-lead', 'Lead');
+  const member = customPersona('persona-member', 'Member');
+  const team = {
+    id: 'team-lab',
+    name: 'Lab',
+    leadId: lead.id,
+    memberIds: [lead.id, member.id],
+    hideMembers: false,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  invoke.mockImplementation(async (channel) => {
+    if (channel === 'personas:list') return [systemPersona(), lead, member];
+    if (channel === 'personas:teams') return [team];
+    return null;
+  });
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const width = this.parentElement?.hasAttribute('data-persona-members-row') ? 176 : 0;
+    return {
+      width,
+      height: 56,
+      top: 0,
+      left: 0,
+      right: width,
+      bottom: 56,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    } as DOMRect;
+  });
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) {
+    return this.hasAttribute('data-persona-members-row') ? 260 : 0;
+  });
+  render(
+    <TooltipProvider>
+      <PersonasPage />
+    </TooltipProvider>,
+  );
+  const region = await screen.findByRole('region', { name: 'Lab' });
+  const expand = await within(region).findByRole('button', { name: 'Show all' });
+  const row = region.querySelector('[data-persona-members-row]') as HTMLElement;
+  expect(row.children.length).toBe(2);
+  expect(row.className).toContain('flex-nowrap');
+  expect(row.className).toContain('persona-team-members-fade');
+  expect(expand.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(expand);
+  expect(row.className).toContain('flex-wrap');
+  expect(row.className).not.toContain('persona-team-members-fade');
+  expect(within(region).getByRole('button', { name: 'Collapse' }).getAttribute('aria-expanded')).toBe('true');
 });
 
 it('sets hideMembers while creating a team', async () => {

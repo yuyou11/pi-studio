@@ -12,6 +12,8 @@ export const personas = defineMessages({
     zh: '将人格拖进人格团队，或直接在团队里新建。主理人格可以把团队里的其他人格赋予它在对话中创建的子代理。',
   },
   'personas.newTeam': { en: 'New team', zh: '新建团队' },
+  'personas.team.expandMembers': { en: 'Show all', zh: '展开全部' },
+  'personas.team.collapseMembers': { en: 'Collapse', zh: '收起' },
   'personas.shelf': { en: 'All personas', zh: '全部人格' },
   'personas.teams.empty': {
     en: 'No persona teams yet. Create one and drag personas into it.',

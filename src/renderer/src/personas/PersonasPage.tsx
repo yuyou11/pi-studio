@@ -2,8 +2,16 @@
 // A Chat or Code session can adopt one card; the card becomes two named system-prompt sections and
 // is read fresh every turn. A team names its lead persona, who can hand the other members to the
 // subagents it creates in conversation.
-import { useEffect, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
-import { PlusIcon, Trash2Icon, UserRoundIcon, UsersRoundIcon, XIcon } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type DragEvent as ReactDragEvent } from 'react';
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  PlusIcon,
+  Trash2Icon,
+  UserRoundIcon,
+  UsersRoundIcon,
+  XIcon,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import {
   PERSONA_LIMITS,
@@ -317,12 +325,36 @@ function TeamPanel({
   const [draggingOver, setDraggingOver] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [entering, setEntering] = useState<Set<string>>(new Set());
+  const [membersExpanded, setMembersExpanded] = useState(false);
+  const [membersOverflowing, setMembersOverflowing] = useState(false);
+  const membersRowRef = useRef<HTMLDivElement>(null);
   const previousMembers = useRef<string[] | null>(null);
   const members = team.memberIds
     .map((id) => personas.find((persona) => persona.id === id))
     .filter((persona): persona is PersonaCard => !!persona);
 
   useEffect(() => setName(team.name), [team.name]);
+  useLayoutEffect(() => {
+    const row = membersRowRef.current;
+    if (!row || !members.length) {
+      setMembersOverflowing(false);
+      return;
+    }
+    const measure = () => {
+      const children = Array.from(row.children) as HTMLElement[];
+      if (!children.length) return;
+      const style = getComputedStyle(row);
+      const gap = Number.parseFloat(style.columnGap || style.gap) || 0;
+      const total =
+        children.reduce((sum, child) => sum + child.getBoundingClientRect().width, 0) + gap * (children.length - 1);
+      setMembersOverflowing(total > row.clientWidth + 0.5);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    for (const child of Array.from(row.children)) observer.observe(child);
+    return () => observer.disconnect();
+  }, [members.length, team.memberIds, membersExpanded]);
   useEffect(() => {
     if (previousMembers.current === null) {
       previousMembers.current = team.memberIds;
@@ -435,61 +467,84 @@ function TeamPanel({
 
       <div className="flex flex-1 flex-col gap-3 p-3">
         {members.length ? (
-          <div className="grid min-w-0 grid-cols-1 gap-2">
-            {members.map((persona, index) => {
-              const label = persona.name.trim() || t('personas.untitled');
-              const isLead = team.leadId === persona.id;
-              return (
-                <div
-                  key={persona.id}
-                  style={{ animationDelay: `${Math.min(index, 6) * 24}ms` }}
-                  className={cn(
-                    'flex min-w-0 items-center gap-2.5 rounded-lg border border-border/70 bg-background/60 p-2 transition-[background-color,border-color] hover:border-border hover:bg-accent/40',
-                    entering.has(persona.id) && 'persona-member-in',
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={() => onEditPersona(persona)}
-                    className="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          <div className="flex min-w-0 flex-col gap-1.5">
+            <div
+              ref={membersRowRef}
+              data-persona-members-row=""
+              className={cn(
+                'flex gap-2',
+                membersExpanded ? 'flex-wrap' : 'flex-nowrap overflow-hidden',
+                !membersExpanded && membersOverflowing && 'persona-team-members-fade',
+              )}
+            >
+              {members.map((persona, index) => {
+                const label = persona.name.trim() || t('personas.untitled');
+                const isLead = team.leadId === persona.id;
+                return (
+                  <div
+                    key={persona.id}
+                    style={{ animationDelay: `${Math.min(index, 6) * 24}ms` }}
+                    className={cn(
+                      'flex w-44 min-w-0 shrink-0 items-center gap-2.5 rounded-lg border border-border/70 bg-background/60 p-2 transition-[background-color,border-color] hover:border-border hover:bg-accent/40',
+                      entering.has(persona.id) && 'persona-member-in',
+                    )}
                   >
-                    <span className="block size-10 shrink-0 overflow-hidden rounded-md border border-border/70 bg-muted">
-                      <PersonaCover
-                        persona={persona}
-                        paletteIndex={personas.findIndex((item) => item.id === persona.id)}
-                        className="text-lg"
-                      />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="flex min-w-0 items-center gap-1.5">
-                        <span className="min-w-0 truncate text-sm font-medium">{label}</span>
-                        {isLead && (
-                          <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[10px]">
-                            {t('personas.team.leadBadge')}
-                          </Badge>
-                        )}
+                    <button
+                      type="button"
+                      onClick={() => onEditPersona(persona)}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <span className="block size-10 shrink-0 overflow-hidden rounded-md border border-border/70 bg-muted">
+                        <PersonaCover
+                          persona={persona}
+                          paletteIndex={personas.findIndex((item) => item.id === persona.id)}
+                          className="text-lg"
+                        />
                       </span>
-                      <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                        {persona.description.trim() ||
-                          persona.identity.trim().split('\n')[0] ||
-                          t('personas.noIdentity')}
+                      <span className="min-w-0 flex-1">
+                        <span className="flex min-w-0 items-center gap-1.5">
+                          <span className="min-w-0 truncate text-sm font-medium">{label}</span>
+                          {isLead && (
+                            <Badge variant="secondary" className="shrink-0 px-1.5 py-0 text-[10px]">
+                              {t('personas.team.leadBadge')}
+                            </Badge>
+                          )}
+                        </span>
+                        <span className="mt-0.5 block truncate text-xs text-muted-foreground">
+                          {persona.description.trim() ||
+                            persona.identity.trim().split('\n')[0] ||
+                            t('personas.noIdentity')}
+                        </span>
                       </span>
-                    </span>
-                  </button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    aria-label={t('personas.team.removeMemberLabel', { name: label })}
-                    title={t('personas.team.removeMember')}
-                    className="shrink-0 text-muted-foreground hover:text-destructive"
-                    onClick={() => onRemoveMember(persona.id)}
-                  >
-                    <XIcon className="size-3.5" />
-                  </Button>
-                </div>
-              );
-            })}
+                    </button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-xs"
+                      aria-label={t('personas.team.removeMemberLabel', { name: label })}
+                      title={t('personas.team.removeMember')}
+                      className="shrink-0 text-muted-foreground hover:text-destructive"
+                      onClick={() => onRemoveMember(persona.id)}
+                    >
+                      <XIcon className="size-3.5" />
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+            {membersOverflowing && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="xs"
+                aria-expanded={membersExpanded}
+                onClick={() => setMembersExpanded((expanded) => !expanded)}
+                className="self-end text-muted-foreground"
+              >
+                {membersExpanded ? <ChevronUpIcon className="size-3" /> : <ChevronDownIcon className="size-3" />}
+                {t(membersExpanded ? 'personas.team.collapseMembers' : 'personas.team.expandMembers')}
+              </Button>
+            )}
           </div>
         ) : (
           <div className="flex min-h-24 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-muted/20 px-4 py-5 text-center text-sm text-muted-foreground">
@@ -935,7 +990,7 @@ export function PersonasPage() {
             </div>
           </div>
           {teams.length ? (
-            <div className="grid [grid-template-columns:repeat(auto-fill,minmax(280px,1fr))] gap-4">
+            <div className="grid grid-cols-1 gap-4">
               {teams.map((team) => (
                 <TeamPanel
                   key={team.id}

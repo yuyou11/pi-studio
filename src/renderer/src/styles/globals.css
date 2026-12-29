@@ -860,6 +860,11 @@
   cursor: not-allowed;
   opacity: 0.5;
 }
+/* Persona team members: a single horizontal row fades at the right edge where more members are clipped. */
+.persona-team-members-fade {
+  mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 56px), transparent);
+}
 @keyframes collapsible-down {
   from {
     height: 0;
