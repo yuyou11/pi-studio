@@ -232,10 +232,14 @@ export function EndpointDialog({
   };
 
   const save = async () => {
-    setError(null);
     if (editingModel) return setError(t('endpoint.finishModel'));
     if (!id.trim()) return setError(t('endpoint.needId'));
     if (!baseUrl.trim()) return setError(t('endpoint.needUrl'));
+    // Checked before the request so a new endpoint cannot flash a spinner and fail on a message
+    // that used to sit below the fold. The host checks this too.
+    if (!editing && selected.size === 0) return setError(t('ag.addModel'));
+    // Clear only once the checks pass, so a rejected click never toggles the message off and on.
+    setError(null);
     setBusy('save');
     try {
       const draft: EndpointDraft = {
@@ -505,13 +509,18 @@ export function EndpointDialog({
             )}
           </div>
 
-          {error && <p className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</p>}
           {endpoint && endpoint.extra.length > 0 && (
             <p className="text-[11px] text-muted-foreground">
               {t('endpoint.extra', { fields: endpoint.extra.join(', ') })}
             </p>
           )}
         </div>
+
+        {error && (
+          <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-xs text-destructive">
+            {error}
+          </p>
+        )}
 
         <DialogFooter>
           <Button type="button" variant="outline" disabled={!!busy} onClick={onClose}>

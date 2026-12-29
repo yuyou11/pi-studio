@@ -13,7 +13,7 @@ import katex from 'katex';
 // Cached code blocks and file links are handled by the transcript's event delegation.
 
 /** Bump when the Markdown/KaTeX/highlight pipeline or its component markup changes. */
-export const MARKDOWN_SNAPSHOT_REVISION = 1;
+export const MARKDOWN_SNAPSHOT_REVISION = 2;
 /** Compiled into every key: a dev snapshot never serves a production window, and KaTeX upgrades miss. */
 const REVISION_TAG = `${MARKDOWN_SNAPSHOT_REVISION}:${import.meta.env.DEV ? 'dev' : 'prod'}:${katex.version}`;
 

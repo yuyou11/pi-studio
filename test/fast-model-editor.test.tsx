@@ -66,3 +66,14 @@ it('saves the Fast choice through the custom endpoint dialog', async () => {
     }),
   );
 });
+
+it('shows an add-endpoint failure where it is visible instead of below the scrolling body', async () => {
+  render(<EndpointDialog endpoint={null} catalogAt={null} onClose={() => {}} onSaved={() => {}} />);
+  fireEvent.change(screen.getByLabelText('Provider ID'), { target: { value: 'my-gateway' } });
+  fireEvent.change(screen.getByLabelText('API URL'), { target: { value: 'https://gateway.example/v1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const alert = await screen.findByRole('alert');
+  expect(alert.textContent).toBe('Add at least one model');
+  expect(alert.closest('.overflow-y-auto')).toBeNull();
+  expect(invoke).not.toHaveBeenCalledWith('models:endpointSave', expect.anything());
+});

@@ -106,4 +106,37 @@ describe('local paths in replies', () => {
     await waitFor(() => expect(openCalls()).toEqual([]));
     r.unmount();
   });
+
+  it('keeps a Markdown link label while opening its absolute file target at the line', async () => {
+    const r = render(<MarkdownBlocks text={`见 [报告](${path}:12)。`} sessionId="s1" />);
+    const link = r.container.querySelector<HTMLButtonElement>('button[data-md-file]');
+    expect(link?.textContent).toBe('报告');
+    expect(link?.dataset.mdFile).toBe(`${path}:12`);
+    expect(r.container.querySelector('a[href]')).toBeNull();
+    fireEvent.contextMenu(link!, { clientX: 40, clientY: 40 });
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open with default app' }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith('sessions:openPath', 's1', path, false));
+    r.unmount();
+  });
+
+  it('opens a Markdown file link without a line from the top', () => {
+    const r = render(<MarkdownBlocks text={`见 [报告](${path})。`} sessionId="s1" />);
+    const link = r.container.querySelector<HTMLButtonElement>('button[data-md-file]');
+    expect(link?.textContent).toBe('报告');
+    expect(link?.dataset.mdFile).toBe(`${path}:0`);
+    r.unmount();
+  });
+
+  it('opens a Markdown file target that contains an encoded space', () => {
+    const r = render(
+      <MarkdownBlocks
+        text={'见 [截图](/home/shark/输出/%E5%B1%8F%E5%B9%95%20%E6%88%AA%E5%9B%BE.png)。'}
+        sessionId="s1"
+      />,
+    );
+    const link = r.container.querySelector<HTMLButtonElement>('button[data-md-file]');
+    expect(link?.textContent).toBe('截图');
+    expect(link?.dataset.mdFile).toBe('/home/shark/输出/屏幕 截图.png:0');
+    r.unmount();
+  });
 });

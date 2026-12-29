@@ -315,8 +315,8 @@ export function sessionHandlers(
     'tasks:remove': withHub((_h, id) => scheduler().remove(id)),
     'tasks:run': withHub((_h, id) => scheduler().runNow(id)),
     'artifacts:list': withHub((h) => h.artifacts.list()),
-    'artifacts:fromFile': withHub((h, sessionId, rel) => {
-      const saved = h.artifacts.save({ source: h.resolvePath(sessionId, rel) });
+    'artifacts:fromFile': withHub(async (h, sessionId, rel) => {
+      const saved = h.artifacts.save({ source: await h.resolvePath(sessionId, rel) });
       // The list the Artifacts page shows is the host's: announce the new one.
       h.resourceChanged('artifacts');
       return saved;

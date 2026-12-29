@@ -132,6 +132,45 @@ const codeSession = async (mode: PermissionMode = 'auto', worktree = false, auto
 };
 const read = (dir: string, rel: string) => fs.readFileSync(path.join(dir, rel), 'utf8');
 
+describe('reply file paths', { timeout: 120_000 }, () => {
+  it('resolves a path named relative to a subfolder to the session file it means', async () => {
+    const { project, meta } = await codeSession();
+    const file = path.join(project, 'pi-studio', 'dist', 'package.tar.zst');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'package');
+    expect(await driver.hub.resolvePath(meta.id, 'dist/package.tar.zst')).toBe(file);
+    expect(await driver.hub.resolvePath(meta.id, file)).toBe(file);
+  });
+
+  it('finds a presented output outside the cwd when the reply names it by its path suffix', async () => {
+    const repo = makeProject('presented-package');
+    const file = path.join(tmp, 'presented', 'dist', 'package.tar.zst');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'package');
+    const faux = fauxProvider({ provider: 'presented-path-test', models: [{ id: 'm' }] });
+    driver.hub.models.registerNativeProvider(faux.provider);
+    const meta = await driver.hub.create({
+      kind: 'code',
+      projectPath: repo,
+      model: 'presented-path-test/m',
+      worktree: false,
+      title: 'reply path',
+      mode: 'auto',
+      autoName: false,
+    });
+    driver.hub.update(meta.id, { autoUpdateMetadata: false });
+    faux.setResponses([
+      fauxAssistantMessage(fauxToolCall('pidesk_present_files', { files: [{ path: file, description: 'Package' }] }), {
+        stopReason: 'toolUse',
+      }),
+      fauxAssistantMessage('Done'),
+    ]);
+    const turn = await driver.run(meta.id, 'Present the package');
+    expect(turn.tools).toContainEqual(expect.objectContaining({ toolName: 'pidesk_present_files', isError: false }));
+    expect(await driver.hub.resolvePath(meta.id, 'dist/package.tar.zst')).toBe(file);
+  });
+});
+
 describe('code sessions', { timeout: 120_000 }, () => {
   it('drops a PR read in flight after disabling the PR Bar and leaves Git available', async () => {
     const { meta } = await codeSession();

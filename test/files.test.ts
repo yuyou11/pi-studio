@@ -5,7 +5,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll as after, beforeAll as before, describe, it } from 'vitest';
-import { MAX_FILE_BYTES, readSessionFile, readSessionImage, readWorkspaceFile } from '../src/agent/files';
+import {
+  MAX_FILE_BYTES,
+  MAX_IMAGE_BYTES,
+  MAX_MEDIA_BYTES,
+  MAX_PREVIEW_BYTES,
+  locateSessionFile,
+  readSessionFile,
+  readSessionImage,
+  readWorkspaceFile,
+  resolveSessionPath,
+} from '../src/agent/files';
 
 // Creating symlinks on Windows needs Developer Mode or admin rights.
 const canSymlink = (() => {
@@ -82,7 +92,10 @@ describe('session current-file reader', () => {
     },
   );
   it('allows text previews up to 300 MiB', () => {
-    assert.equal(MAX_FILE_BYTES, 300 * 1024 * 1024);
+    assert.equal(MAX_PREVIEW_BYTES, 300 * 1024 * 1024);
+    assert.equal(MAX_FILE_BYTES, MAX_PREVIEW_BYTES);
+    assert.equal(MAX_IMAGE_BYTES, MAX_PREVIEW_BYTES);
+    assert.equal(MAX_MEDIA_BYTES, MAX_PREVIEW_BYTES);
     const size = 2 * 1024 * 1024;
     fs.writeFileSync(path.join(root, 'two-mib'), Buffer.alloc(size, 97));
     assert.equal(readSessionFile(root, 'two-mib').length, size);
@@ -119,6 +132,21 @@ describe('session current-file reader', () => {
     const fifo = path.join(root, 'pipe');
     execFileSync('mkfifo', [fifo]);
     assert.equal(readSessionFile(root, 'pipe'), null);
+  });
+  it('finds a file named relative to a subfolder, including a session output outside the cwd', async () => {
+    const outside = path.join(temp, 'presented', 'dist', 'package.tar.zst');
+    fs.mkdirSync(path.dirname(outside), { recursive: true });
+    fs.writeFileSync(outside, 'package');
+    const located = await locateSessionFile(root, 'dist/package.tar.zst', async () => [outside]);
+    assert.equal(located, outside);
+    assert.equal(resolveSessionPath(root, located, [outside]), outside);
+    const inside = path.join(root, 'pi-studio', 'dist', 'package.tar.zst');
+    fs.mkdirSync(path.dirname(inside), { recursive: true });
+    fs.writeFileSync(inside, 'package');
+    assert.equal(
+      await locateSessionFile(root, 'dist/package.tar.zst', async () => ['pi-studio/dist/package.tar.zst']),
+      'pi-studio/dist/package.tar.zst',
+    );
   });
 });
 

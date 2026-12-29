@@ -367,6 +367,24 @@ test('edits model context and free prices without catalog replacement', async ()
   expect(errors).toEqual([]);
 });
 
+test('a failed add-endpoint save shows its reason inside the visible dialog', async () => {
+  const settingsWindow = app.waitForEvent('window');
+  await page.evaluate(() => window.piDesktop.invoke('settings:open', 'models'));
+  const settings = await settingsWindow;
+  settings.on('pageerror', (error) => errors.push(error.message));
+  await expect(settings.getByRole('heading', { name: 'Models', exact: true })).toBeVisible();
+  await settings.getByRole('button', { name: 'Add endpoint', exact: true }).click();
+  const dialog = settings.getByRole('dialog');
+  await dialog.getByLabel('Provider ID').fill('my-gateway');
+  await dialog.getByLabel('API URL').fill('http://localhost:11434/v1');
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+  const alert = dialog.getByRole('alert');
+  await expect(alert).toHaveText('Add at least one model');
+  await expect(alert).toBeInViewport();
+  await expect(dialog).toBeVisible();
+  expect(errors).toEqual([]);
+});
+
 test('customize page: create a skill, switch it off, add and remove a connector', async () => {
   // Customize sits in the sidebar's "More" submenu unless it has been pinned.
   const sidebar = page.locator('aside');

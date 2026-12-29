@@ -3687,10 +3687,27 @@ export class SessionHub {
   files(id: string) {
     return git.listFiles(this.meta(id).cwd);
   }
-  async readFile(id: string, rel: string) {
+  /**
+   * The file a path in a reply means. The path as written wins when it exists; otherwise it is
+   * matched as a suffix of a session file or output, because a reply often names a file relative
+   * to a subfolder rather than the session cwd.
+   */
+  private async sessionTarget(id: string, rel: string) {
     const cwd = this.meta(id).cwd;
-    const allowed = this.live.get(id)?.outputPaths ?? [];
-    return readSessionFile(cwd, await locateSessionFile(cwd, rel, () => git.listFiles(cwd)), [...allowed]);
+    const allowed = [...(this.live.get(id)?.outputPaths ?? [])];
+    try {
+      const direct = resolveSessionPath(cwd, rel, allowed);
+      if (fs.existsSync(direct)) return { cwd, allowed, path: direct };
+    } catch {
+      /* fall through to the suffix search */
+    }
+    const located = await locateSessionFile(cwd, rel, async () => [...allowed, ...(await git.listFiles(cwd))]);
+    return { cwd, allowed, path: resolveSessionPath(cwd, located, allowed) };
+  }
+
+  async readFile(id: string, rel: string) {
+    const { cwd, allowed, path: target } = await this.sessionTarget(id, rel);
+    return readSessionFile(cwd, target, allowed);
   }
   workspaceFile(id: string, file: string) {
     return readWorkspaceFile(this.meta(id).cwd, file);
@@ -3700,19 +3717,16 @@ export class SessionHub {
     return searchSessionFiles(cwd, await git.listFiles(cwd), query, caseSensitive);
   }
   async readMedia(id: string, rel: string) {
-    const cwd = this.meta(id).cwd;
-    const allowed = this.live.get(id)?.outputPaths ?? [];
-    return readSessionMedia(cwd, await locateSessionFile(cwd, rel, () => git.listFiles(cwd)), [...allowed]);
+    const { cwd, allowed, path: target } = await this.sessionTarget(id, rel);
+    return readSessionMedia(cwd, target, allowed);
   }
   async readImage(id: string, rel: string) {
-    const cwd = this.meta(id).cwd;
-    const allowed = this.live.get(id)?.outputPaths ?? [];
-    return readSessionImage(cwd, await locateSessionFile(cwd, rel, () => git.listFiles(cwd)), [...allowed]);
+    const { cwd, allowed, path: target } = await this.sessionTarget(id, rel);
+    return readSessionImage(cwd, target, allowed);
   }
   /** Absolute path of a session file, or an exact file this session operated on, for main to open or reveal. */
-  resolvePath(id: string, rel: string) {
-    const live = this.live.get(id);
-    return resolveSessionPath(this.meta(id).cwd, rel, live ? [...live.outputPaths] : []);
+  async resolvePath(id: string, rel: string) {
+    return (await this.sessionTarget(id, rel)).path;
   }
 
   // ------------------------------------------------------------ PR watch

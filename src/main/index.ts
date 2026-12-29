@@ -1388,6 +1388,7 @@ const handlers: MainHandlers = {
   // Open or reveal a file the agent produced, constrained to the session or an exact session output.
   'sessions:openPath': async (id, rel, reveal) => {
     const abs = await agent.call<string>('host:sessionPath', id, rel || '.');
+    if (!fs.existsSync(abs)) throw new Error(`${rel} no longer exists`);
     if (reveal) shell.showItemInFolder(abs);
     else {
       const error = await shell.openPath(abs);

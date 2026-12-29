@@ -5,7 +5,9 @@ import { TextDecoder } from 'node:util';
 import type { WorkspaceFileContent } from '../shared/protocol';
 import { findInText, SEARCH_MAX_MATCHES, type SearchResult } from '../shared/text-search';
 
-export const MAX_FILE_BYTES = 300 * 1024 * 1024;
+/** One preview cap for every file preview: text, image and media. */
+export const MAX_PREVIEW_BYTES = 300 * 1024 * 1024;
+export const MAX_FILE_BYTES = MAX_PREVIEW_BYTES;
 
 export function inside(root: string, candidate: string) {
   const relative = path.relative(root, candidate);
@@ -79,7 +81,7 @@ function readSessionBytes(root: string, rel: string, max: number, allowedFiles: 
     const currentStat = fs.statSync(current);
     if (currentStat.dev !== stat.dev || currentStat.ino !== stat.ino) throw new Error('File changed while opening');
     // Size the buffer to the file instead of reserving the whole limit: images, media and
-    // the 300 MiB text cap share this reader, and a small file should not allocate that much.
+    // text share the 300 MiB preview cap, and a small file should not allocate that much.
     const buffer = Buffer.alloc(stat.size + 1);
     let length = 0;
     while (length < buffer.length) {
@@ -139,7 +141,7 @@ export async function searchSessionFiles(
   return { matches, truncated: false };
 }
 
-export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
+export const MAX_IMAGE_BYTES = MAX_PREVIEW_BYTES;
 const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']);
 const MAGIC: [string, (b: Buffer) => boolean][] = [
   ['image/png', (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))],
@@ -154,7 +156,7 @@ const MAGIC: [string, (b: Buffer) => boolean][] = [
 
 export const isImagePath = (rel: string) => IMAGE_EXTENSIONS.has(path.extname(rel).slice(1).toLowerCase());
 
-export const MAX_MEDIA_BYTES = 50 * 1024 * 1024;
+export const MAX_MEDIA_BYTES = MAX_PREVIEW_BYTES;
 const MEDIA_TYPES: Record<string, { mimeType: string; kind: 'audio' | 'video' }> = {
   mp3: { mimeType: 'audio/mpeg', kind: 'audio' },
   wav: { mimeType: 'audio/wav', kind: 'audio' },

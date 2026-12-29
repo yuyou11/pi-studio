@@ -4,6 +4,8 @@
 
 /** ReactMarkdown needs the scheme passed through its URL transform; the click handler does the rest. */
 export const PATH_SCHEME = 'pi-path:';
+/** A link that opens the in-app file viewer at a line. */
+export const FILE_SCHEME = 'pi-file:';
 
 /**
  * The address itself. It must end in a file extension, so ordinary slashes stay text. The lookbehind
@@ -18,16 +20,39 @@ const WHOLE_SPAN = new RegExp(`^${BODY}$`, 'u');
 /** `\`path\`:12` is a file reference; the file-reference links open it at that line, so leave it alone. */
 const LINE_SUFFIX = /^:(\d+)/;
 
+/**
+ * A Markdown link target may contain spaces, since its label carries the visible text.
+ * It still has to be an absolute file path ending in an extension.
+ */
+const LINKED_FILE = String.raw`(?:~[\\/]|\/(?!\/)|[A-Za-z]:[\\/])(?:[^\\/:*?"<>|\n\r]+[\\/])*[^\\/:*?"<>|\n\r]+\.[A-Za-z0-9]{1,8}`;
+const LINKED_FILE_AND_LINE = new RegExp(`^(${LINKED_FILE})(?::([0-9]+))?$`, 'u');
+
 const linkNode = (target: string) => ({
   type: 'link',
   url: PATH_SCHEME + encodeURIComponent(target),
   children: [{ type: 'text', value: target }],
 });
 
-/** Remark plugin: link local addresses in prose and in inline code, without touching links or code fences. */
+function decoded(url: string) {
+  try {
+    return decodeURIComponent(url);
+  } catch {
+    return url;
+  }
+}
+
+/** Remark plugin: link local addresses in prose and inline code, and file targets of Markdown links. */
 export function remarkLocalPaths() {
   const visit = (node: any) => {
-    if (!node.children || node.type === 'link' || node.type === 'code') return;
+    if (!node.children || node.type === 'code') return;
+    if (node.type === 'link') {
+      // `[label](/abs/file.ts:12)` keeps its label and opens the file like a bare file reference.
+      if (node.url && !node.url.startsWith(PATH_SCHEME) && !node.url.startsWith(FILE_SCHEME)) {
+        const match = LINKED_FILE_AND_LINE.exec(decoded(node.url));
+        if (match) node.url = `${FILE_SCHEME}${encodeURIComponent(`${match[1]}:${match[2] ?? 0}`)}`;
+      }
+      return;
+    }
     const out: any[] = [];
     for (let i = 0; i < node.children.length; i += 1) {
       const child = node.children[i];

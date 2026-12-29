@@ -14,7 +14,7 @@ import { MarkdownLinkMenu, useMarkdownLinkMenu } from './MarkdownLinkMenu';
 import { call } from '@/lib/api';
 import { createAnimateTimeline } from '@/lib/animate-timeline';
 import { escapeHtml, highlight, langOfFence } from '@/lib/highlight';
-import { PATH_SCHEME, remarkLocalPaths } from '@/lib/local-path-links';
+import { FILE_SCHEME, PATH_SCHEME, remarkLocalPaths } from '@/lib/local-path-links';
 import {
   hasLinkReferenceDefinitions,
   isUnclosedFence,
@@ -44,7 +44,6 @@ const FILE_NAME = /^(?:[\p{L}\p{N}_.-]+\/)*[\p{L}\p{N}_.-]+\.[a-z][a-z0-9]{0,4}$
 const LINE_SUFFIX = /^:(\d+)/;
 // A bare relative path in inline code needs a directory part: `package.json` or `console.log` alone are too ambiguous to link.
 const BARE_PATH = /^(?:[\p{L}\p{N}_.-]+\/)+[\p{L}\p{N}_.-]+\.[a-z][a-z0-9]{0,4}$/u;
-const FILE_SCHEME = 'pi-file:';
 
 /** remark plugin: `path/to/file.ts:12` becomes a link that opens the file at that line. */
 function remarkFileRefs() {
