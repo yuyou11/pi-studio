@@ -65,6 +65,20 @@ async function addWorkspaceTab(name: string, from: 'titlebar' | 'dock' = 'dock')
   await page.getByRole('tabpanel', { name: 'New tab' }).getByRole('button', { name, exact: true }).click();
 }
 
+/** A submenu has to paint where it reports its box: centred in its own rect, the topmost hit is the submenu itself. */
+async function expectPaintedOnTop(submenu: Locator) {
+  await expect(submenu).toBeVisible();
+  await expect
+    .poll(() =>
+      submenu.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return !!hit && el.contains(hit);
+      }),
+    )
+    .toBe(true);
+}
+
 const sidebar = () => page.locator('aside');
 const row = (title: string) =>
   sidebar().locator('div.group', { has: page.getByRole('button', { name: title, exact: true }) });
@@ -735,6 +749,7 @@ test('panel actions overflow one at a time and return when the panel grows', asy
   await toolbar.getByRole('button', { name: 'Panel options' }).click();
   await page.getByRole('menuitem', { name: 'Open in…', exact: true }).hover();
   await expect(page.getByRole('menuitem', { name: 'Terminal', exact: true })).toBeVisible();
+  await expectPaintedOnTop(page.locator('[data-slot="dropdown-menu-sub-content"]'));
   await page.keyboard.press('Escape');
   await resize(420);
   await expect.poll(visibleActions).toEqual(all);
@@ -873,6 +888,16 @@ test('a title is renamed where it stands, from the sidebar or the header', async
   await headerField.press('Enter');
   await expect(title).toHaveText('Design the header');
   await expect(row('Design the header')).toBeVisible();
+});
+
+test('the session menu submenus paint above the conversation', async () => {
+  await startSession('hello');
+  const header = page.locator('header');
+  await header.getByRole('button', { name: 'Session menu' }).click();
+  await page.getByRole('menuitem', { name: 'Open in…', exact: true }).hover();
+  await expectPaintedOnTop(page.locator('[data-slot="dropdown-menu-sub-content"]'));
+  await page.getByRole('menuitem', { name: 'Persona', exact: true }).hover();
+  await expectPaintedOnTop(page.locator('[data-slot="dropdown-menu-sub-content"]'));
 });
 
 test('removing a project archives its sessions and leaves the folder alone', async () => {

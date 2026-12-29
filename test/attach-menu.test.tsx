@@ -196,3 +196,27 @@ it('lists recording files in a submenu and attaches only their recognized text',
     ]);
   });
 });
+
+// The submenu is portaled: it must render in its own layer, not inside the parent menu content,
+// whose backdrop filter and overflow box would clip it.
+it('opens a submenu in a layer of its own, outside the scrolling menu content', async () => {
+  render(
+    <TooltipProvider>
+      <AttachMenu />
+    </TooltipProvider>,
+  );
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Files, folders, recordings and MCP services' }), {
+    key: 'Enter',
+  });
+  const trigger = await screen.findByRole('menuitem', { name: 'Recording files' });
+  fireEvent.keyDown(trigger, { key: 'ArrowRight' });
+  const submenu = await waitFor(() => {
+    const el = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-sub-content"]');
+    expect(el).toBeTruthy();
+    return el!;
+  });
+  const content = document.querySelector<HTMLElement>('[data-slot="dropdown-menu-content"]');
+  expect(content).toBeTruthy();
+  expect(content!.contains(submenu)).toBe(false);
+  expect(document.body.contains(submenu)).toBe(true);
+});
