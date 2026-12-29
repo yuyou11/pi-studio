@@ -8,7 +8,6 @@ import {
   useRef,
   useState,
   type ReactNode,
-  type Ref,
 } from 'react';
 import {
   ArrowLeftIcon,
@@ -52,10 +51,7 @@ import type { FileTreeRowDecoration } from '@pierre/trees';
 import { agentTools } from '@/lib/agent-tasks';
 import { CopyGlyph, useCopy } from '@/components/common/Copy';
 import { OpenInMenu, OpenInSubmenu } from '@/components/common/OpenInMenu';
-import { ZoomImage } from '@/components/common/ZoomImage';
-import { HtmlPreview } from '@/components/common/HtmlPreview';
 import { Markdown } from '@/components/common/Markdown';
-import { SelectableContent } from '@/components/common/SelectableContent';
 import { TodoDisclosure } from '@/components/common/TodoDisclosure';
 import { TodoList, PlanActions } from '@/components/thread/Items';
 import { Button } from '@/components/ui/button';
@@ -95,6 +91,8 @@ import { getApp, modelName, setPref, updateSession, useApp } from '@/store/app';
 import { findByKey, findTool } from '@/store/transcript';
 import type { ChangedFile, DiffScope, FileDetail, Item, SessionChange, SessionView } from '@/store/types';
 import { DiffSince } from './DiffSince';
+import { Empty } from './Empty';
+import { FileBody, hasRenderedView } from './FileBody';
 import { FileContextMenu } from './FileContextMenu';
 import { FindBar, SearchResults, type FindScope } from './FindBar';
 import { PathTree, type PathStatus } from './PathTree';
@@ -130,12 +128,6 @@ export function Card({
     </div>
   );
 }
-
-const Empty = ({ children }: { children: ReactNode }) => (
-  <div className="flex h-full items-center justify-center p-6 text-center text-sm whitespace-pre-line text-muted-foreground">
-    {children}
-  </div>
-);
 
 /** Tree sizes, in pixels and as a share of the card. */
 const TREE_MIN_PX = 140;
@@ -1564,13 +1556,6 @@ export const DetailPanel = memo(function DetailPanel({ s }: { s: SessionView }) 
   return <WorkspaceFilePanel s={s} d={d} />;
 });
 
-const HTML_FILE = /\.html?$/i;
-const MARKDOWN_FILE = /\.(md|markdown|mdx)$/i;
-/** Files that open rendered, with a toggle for the source. */
-const hasRenderedView = (path: string) => HTML_FILE.test(path) || MARKDOWN_FILE.test(path);
-/** A file opens at its top; only a line past the first is a place to jump to. */
-const FIRST_LINE = 1;
-
 /** An HTML or Markdown file opens rendered; the toggle brings the source back. A new file starts rendered again. */
 function useSourceToggle(path: string) {
   const [source, setSource] = useState(false);
@@ -1603,83 +1588,6 @@ function useFileActions(
       onSelect: () => openDiffRef(d.path),
     });
   return actions;
-}
-
-function FileBody({
-  s,
-  d,
-  source,
-  viewRef,
-}: {
-  s: SessionView;
-  d: FileDetail;
-  source: boolean;
-  viewRef?: Ref<ReviewHandle>;
-}) {
-  const t = useT();
-  const target = useMemo(() => (d.line > FIRST_LINE ? { id: d.path, line: d.line } : null), [d.path, d.line]);
-  const items = useMemo<ReviewItem[]>(
-    () => (d.text != null ? [{ id: d.path, kind: 'file', path: d.path, text: d.text }] : []),
-    [d.path, d.text],
-  );
-  if (d.loading) return <Empty>{t('file.loading')}</Empty>;
-  if (d.error)
-    return (
-      <div className="p-4 text-sm text-destructive">
-        {t('file.unable')}
-        <pre className="mt-2 text-xs whitespace-pre-wrap">{d.error}</pre>
-      </div>
-    );
-  if (d.image !== undefined) {
-    return d.image ? (
-      <ZoomImage
-        src={d.image}
-        alt={fname(d.path)}
-        className="min-h-0 flex-1 bg-[repeating-conic-gradient(var(--muted)_0_25%,transparent_0_50%)] bg-[length:20px_20px] p-4"
-      />
-    ) : (
-      <Empty>{t('file.noImage')}</Empty>
-    );
-  }
-  if (d.media !== undefined) {
-    if (!d.media) return <Empty>{t('file.noMedia')}</Empty>;
-    return (
-      <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-4">
-        {d.media.kind === 'video' ? (
-          // A user-supplied file preview; captions are not available.
-          // oxlint-disable-next-line jsx-a11y/media-has-caption
-          <video key={d.path} src={d.media.src} controls className="max-h-full max-w-full" />
-        ) : (
-          // oxlint-disable-next-line jsx-a11y/media-has-caption
-          <audio key={d.path} src={d.media.src} controls className="w-full max-w-md" />
-        )}
-      </div>
-    );
-  }
-  if (d.text == null) return <Empty>{t('file.noPreview')}</Empty>;
-  if (MARKDOWN_FILE.test(d.path) && !source) {
-    return (
-      <SelectableContent key={d.path} sid={s.meta.id} path={d.path} className="flex-1">
-        <div className="p-4">
-          <Markdown text={d.text} className="text-sm" />
-        </div>
-      </SelectableContent>
-    );
-  }
-  if (HTML_FILE.test(d.path) && !source) {
-    return <HtmlPreview key={d.path} sid={s.meta.id} path={d.path} html={d.text} title={fname(d.path)} />;
-  }
-  return (
-    <ReviewCodeView
-      key={d.path}
-      ref={viewRef}
-      sid={s.meta.id}
-      className="flex-1"
-      items={items}
-      target={target}
-      hideHeader
-    />
-  );
 }
 
 /** A standalone file preview in the workspace. */

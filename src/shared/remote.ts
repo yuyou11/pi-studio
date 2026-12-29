@@ -11,7 +11,7 @@
 // unless the owner opts in to the network.
 import { HOST_CHANNELS, type AttachmentImportResult } from './protocol';
 
-export const REMOTE_API_VERSION = 1;
+export const REMOTE_API_VERSION = 2;
 export const REMOTE_DEFAULT_PORT = 7431;
 /** Unprivileged ports only. */
 export const REMOTE_PORT_RANGE = { min: 1024, max: 65535 } as const;

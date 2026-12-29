@@ -53,6 +53,8 @@
     "node-pty": "^1.1.0",
     "onnxruntime-node": "1.30.0",
     "pdf-parse": "^2.4.5",
+    "pdfjs-dist": "5.4.296",
+    "read-excel-file": "9.3.33",
     "rehype-katex": "^7.0.1",
     "remark-math": "^6.0.0",
     "sherpa-onnx-node": "^2.0.4",

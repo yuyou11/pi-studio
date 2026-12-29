@@ -70,6 +70,7 @@ import type {
   SpeechModelId,
 } from './local-models';
 import type { MinutesRecording } from './minutes';
+import type { PdfPageResult, PreviewOpenResult, PreviewProblem, XlsxChunk } from './preview';
 import type { ContextCompressionMarker, ContextCompressionSettings } from './context-compression';
 
 export type SessionKind = 'code' | 'work' | 'chat';
@@ -1686,6 +1687,23 @@ export interface Api {
   'sessions:readImage'(id: string, rel: string): { mimeType: string; src: string } | null;
   /** An audio or video file as a data URL; null when it is not one, is outside the session, or is too large. */
   'sessions:readMedia'(id: string, rel: string): { kind: 'audio' | 'video'; mimeType: string; src: string } | null;
+  /** Open a workspace file preview; heavy formats are parsed in a bounded worker process. */
+  'sessions:previewOpen'(id: string, rel: string, options?: { maxInlineBytes?: number }): Promise<PreviewOpenResult>;
+  /** Render one PDF page (1-based); expired/invalid handles throw `preview/expired` / `preview/invalid-page`. */
+  'sessions:previewPage'(id: string, docId: string, page: number): Promise<PdfPageResult>;
+  /** One row chunk of a parsed workbook. */
+  'sessions:previewSheet'(
+    id: string,
+    docId: string,
+    sheet: number,
+    startRow: number,
+  ): Promise<{ ok: true; chunk: XlsxChunk } | { ok: false; problem: PreviewProblem }>;
+  /** Release a preview document handle; idempotent. */
+  'sessions:previewClose'(id: string, docId: string): void;
+  /** Preview a local file chosen from this machine; null when the confirmation is cancelled. */
+  'preview:localFile'(path: string): Promise<PreviewOpenResult | null>;
+  /** Mint a short-lived local stream URL for an image or media file in the session. */
+  'preview:stream'(sid: string, rel: string): Promise<{ url: string; mimeType: string; sizeBytes: number }>;
   'sessions:context'(id: string): ContextBreakdown | null;
   'sessions:stopTask'(id: string, toolCallId: string): boolean;
   /** Stop every running background task of the session; returns how many were asked to stop. */
@@ -1955,6 +1973,10 @@ export const HOST_CHANNELS = [
   'sessions:search',
   'sessions:readImage',
   'sessions:readMedia',
+  'sessions:previewOpen',
+  'sessions:previewPage',
+  'sessions:previewSheet',
+  'sessions:previewClose',
   'sessions:context',
   'sessions:stopTask',
   'sessions:stopTasks',
@@ -2144,6 +2166,8 @@ export const MAIN_CHANNELS = [
   'sessions:openIn',
   'sessions:openPath',
   'workspace:localFile',
+  'preview:localFile',
+  'preview:stream',
   'side:pop',
   'side:pin',
   'side:dock',
@@ -2202,6 +2226,10 @@ export interface HostInternal {
   'host:meta'(id: string): SessionMeta;
   /** Resolve a session file for main-process opening, including an exact session output path. */
   'host:sessionPath'(id: string, rel: string): string;
+  /** Preview an absolute local file already confirmed by main's dialog. */
+  'host:previewFile'(path: string): Promise<PreviewOpenResult | null>;
+  /** Resolve a session image/media file for main's streaming protocol. */
+  'host:previewStreamInfo'(sid: string, rel: string): Promise<{ path: string; kind: 'image' | 'media' }>;
   'host:importAttachments'(sources: AttachmentSource[]): AttachmentImportResult;
   /** A file-moving call of a remote client (see `REMOTE_TRANSFER_METHODS`). */
   'host:transfer'(method: RemoteTransferMethod, args: unknown[]): RemoteTransferResult;

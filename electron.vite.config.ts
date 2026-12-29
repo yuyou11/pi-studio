@@ -12,9 +12,9 @@ const CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  "img-src 'self' data: pidesk-preview:",
   "font-src 'self' data:",
-  "media-src 'self' pidesk-minutes: blob: data:",
+  "media-src 'self' pidesk-minutes: pidesk-preview: blob: data:",
   'frame-src http: https: file: pidesk-plugin:',
   "connect-src 'none'",
 ].join('; ');
@@ -38,6 +38,8 @@ export default defineConfig({
           // Forked with ELECTRON_RUN_AS_NODE so onnxruntime stays out of the utilityProcess.
           'knowledge-worker': resolve(__dirname, 'src/agent/knowledge/worker.ts'),
           'speech-worker': resolve(__dirname, 'src/agent/speech/worker.ts'),
+          // Forked PDF/DOCX/XLSX preview worker with its own bounded heap.
+          'preview-worker': resolve(__dirname, 'src/agent/previews/worker.ts'),
           // Built-in Windows Computer Use MCP stdio server (spawned by pi's MCP client).
           'computer-use-server': resolve(__dirname, 'src/agent/computer-use/server.ts'),
         },

@@ -28,6 +28,7 @@ import { privacy } from './privacy';
 import { shortcuts } from './shortcuts';
 import { knowledge } from './knowledge';
 import { minutes } from './minutes';
+import { preview } from './preview';
 
 /** Every message of the app, by dotted key; each area lives in its own file next to this one. */
 export const MESSAGES = {
@@ -60,5 +61,6 @@ export const MESSAGES = {
   ...shortcuts,
   ...knowledge,
   ...minutes,
+  ...preview,
 } satisfies Record<string, Entry>;
 export type MessageKey = keyof typeof MESSAGES;

@@ -2,10 +2,10 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { workspaceHttpUrl } from '@shared/workspace-web';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { call, errText, isRemote } from '@/lib/api';
+import { errText, isRemote } from '@/lib/api';
 import { relPath } from '@/lib/format';
 import { useT } from '@/lib/i18n';
-import { openWorkspaceResource } from '@/store/actions';
+import { openWorkspaceResource, previewLocalFile, previewWorkspaceFile } from '@/store/actions';
 
 const ABSOLUTE_PATH = /^(?:[a-z]:[/\\]|[/\\])/i;
 const SCHEME = /^[a-z][a-z\d+.-]*:/i;
@@ -57,9 +57,9 @@ export function NewWorkspaceTab({
     setError('');
     setBusy(true);
     try {
-      const content = local ? await call('workspace:localFile', raw) : await call('sessions:workspaceFile', sid, path);
-      if (id !== request.current || !content) return;
-      openWorkspaceResource(sid, { kind: 'file', detail: { type: 'file', path, line: 1, loading: false, ...content } });
+      const detail = local ? await previewLocalFile(raw) : await previewWorkspaceFile(sid, path);
+      if (id !== request.current || !detail) return;
+      openWorkspaceResource(sid, { kind: 'file', detail });
     } catch (err) {
       if (id === request.current) setError(errText(err));
     } finally {

@@ -6,13 +6,16 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterAll as after, beforeAll as before, describe, it } from 'vitest';
 import {
-  MAX_FILE_BYTES,
-  MAX_IMAGE_BYTES,
-  MAX_MEDIA_BYTES,
-  MAX_PREVIEW_BYTES,
+  PREVIEW_IMAGE_MAX_PIXELS,
+  PREVIEW_INLINE_MAX_BYTES,
+  PREVIEW_MEDIA_MAX_BYTES,
+  PREVIEW_TEXT_MAX_BYTES,
+} from '../src/shared/preview';
+import {
   locateSessionFile,
   readSessionFile,
   readSessionImage,
+  readSessionMedia,
   readWorkspaceFile,
   resolveSessionPath,
 } from '../src/agent/files';
@@ -91,14 +94,21 @@ describe('session current-file reader', () => {
       assert.throws(() => readSessionFile(alias, 'outside-file'), /outside the session/);
     },
   );
-  it('allows text previews up to 300 MiB', () => {
-    assert.equal(MAX_PREVIEW_BYTES, 300 * 1024 * 1024);
-    assert.equal(MAX_FILE_BYTES, MAX_PREVIEW_BYTES);
-    assert.equal(MAX_IMAGE_BYTES, MAX_PREVIEW_BYTES);
-    assert.equal(MAX_MEDIA_BYTES, MAX_PREVIEW_BYTES);
+  it('allows text previews up to 20 MiB and bounds inline media at 12 MiB', () => {
+    assert.equal(PREVIEW_TEXT_MAX_BYTES, 20 * 1024 * 1024);
+    assert.equal(PREVIEW_INLINE_MAX_BYTES, 12 * 1024 * 1024);
+    assert.equal(PREVIEW_MEDIA_MAX_BYTES, 2 * 1024 * 1024 * 1024);
+    assert.equal(PREVIEW_IMAGE_MAX_PIXELS, 40_000_000);
     const size = 2 * 1024 * 1024;
     fs.writeFileSync(path.join(root, 'two-mib'), Buffer.alloc(size, 97));
     assert.equal(readSessionFile(root, 'two-mib').length, size);
+    // Sparse files beyond the limit are rejected by size without allocating megabytes in the test.
+    fs.closeSync(fs.openSync(path.join(root, 'over-text'), 'w'));
+    fs.truncateSync(path.join(root, 'over-text'), PREVIEW_TEXT_MAX_BYTES + 1);
+    assert.equal(readSessionFile(root, 'over-text'), null);
+    fs.closeSync(fs.openSync(path.join(root, 'over-image'), 'w'));
+    fs.truncateSync(path.join(root, 'over-image'), PREVIEW_INLINE_MAX_BYTES + 1);
+    assert.equal(readSessionImage(root, 'over-image'), null);
   });
   it('bounds text at the configured limit and rejects binaries, malformed text and directories', () => {
     const limit = 4096;
@@ -152,12 +162,19 @@ describe('session current-file reader', () => {
 
 describe('session image reader', () => {
   let root;
-  const png = Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex');
+  const png = Buffer.from('89504e470d0a1a0a0000000d494844520000000100000001', 'hex');
   before(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-image-reader-'));
     fs.writeFileSync(path.join(root, 'shot.png'), png);
     fs.writeFileSync(path.join(root, 'fake.png'), '<svg xmlns="http://www.w3.org/2000/svg"/>');
     fs.writeFileSync(path.join(root, 'notes.txt'), 'hello');
+    const hugePng = Buffer.from(png);
+    hugePng.writeUInt32BE(20000, 16);
+    hugePng.writeUInt32BE(20000, 20);
+    // 20000 x 20000 pixels exceeds PREVIEW_IMAGE_MAX_PIXELS without any pixel data.
+    fs.writeFileSync(path.join(root, 'huge-pixels.png'), hugePng);
+    fs.closeSync(fs.openSync(path.join(root, 'over-media.mp3'), 'w'));
+    fs.truncateSync(path.join(root, 'over-media.mp3'), PREVIEW_INLINE_MAX_BYTES + 1);
   });
   after(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -170,7 +187,10 @@ describe('session image reader', () => {
 
   it('refuses non-images, disguised files and paths outside the session', () => {
     assert.equal(readSessionImage(root, 'fake.png'), null);
+    assert.equal(readSessionImage(root, 'huge-pixels.png'), null);
     assert.equal(readSessionImage(root, 'notes.txt'), null);
     assert.throws(() => readSessionImage(root, '../outside.png'), /outside the session/);
+    assert.equal(readSessionMedia(root, 'over-media.mp3'), null);
+    assert.throws(() => readSessionMedia(root, '../outside.mp3'), /outside the session/);
   });
 });

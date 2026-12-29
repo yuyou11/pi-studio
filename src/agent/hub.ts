@@ -202,8 +202,11 @@ import {
   type FileSnapshot,
   type UndoRecord,
 } from './session-undo';
+import { previewKindOf, type PreviewOpenOptions } from '@shared/preview';
+import { PreviewService } from './previews/service';
 import {
   locateSessionFile,
+  openSessionFile,
   readSessionFile,
   readSessionImage,
   readSessionMedia,
@@ -431,6 +434,8 @@ export class SessionHub {
   private shuttingDown = false;
   /** Subagents running anywhere in the app share the cap from Settings → General. */
   private readonly subagents = new SubagentPool(() => this.storedSettings().subagentConcurrency);
+  /** Bounded file previews; PDF/XLSX handles and worker live with the hub. */
+  private readonly previews = new PreviewService();
 
   constructor(private readonly opts: HubOptions) {
     this.agentDir = opts.agentDir ?? getAgentDir();
@@ -3724,9 +3729,46 @@ export class SessionHub {
     const { cwd, allowed, path: target } = await this.sessionTarget(id, rel);
     return readSessionImage(cwd, target, allowed);
   }
+  /** Open a preview for a session file; heavy formats are parsed in the bounded worker. */
+  async previewOpen(id: string, rel: string, options: { maxInlineBytes?: number } = {}) {
+    const { cwd, allowed, path: target } = await this.sessionTarget(id, rel);
+    const openOptions: PreviewOpenOptions = { ...options, sessionId: id };
+    return this.previews.openSessionFile(cwd, target, allowed, openOptions);
+  }
+  previewPage(id: string, docId: string, page: number) {
+    return this.previews.previewPage(id, docId, page);
+  }
+  previewSheet(id: string, docId: string, sheet: number, startRow: number) {
+    return this.previews.previewSheet(id, docId, sheet, startRow);
+  }
+  previewClose(id: string, docId: string) {
+    this.previews.previewClose(id, docId);
+  }
+  /** Preview a local file already confirmed by main; null when it cannot be read. */
+  previewFile(file: string) {
+    return this.previews.openLocalFile(file);
+  }
+  /** Resolve a session image/media file for main's local stream protocol. */
+  async previewStreamInfo(id: string, rel: string): Promise<{ path: string; kind: 'image' | 'media' }> {
+    const path = await this.resolvePath(id, rel);
+    const kind = previewKindOf(path);
+    if (kind !== 'image' && kind !== 'media') throw new Error('Not a streamable preview file');
+    return { path, kind };
+  }
   /** Absolute path of a session file, or an exact file this session operated on, for main to open or reveal. */
   async resolvePath(id: string, rel: string) {
-    return (await this.sessionTarget(id, rel)).path;
+    const { cwd, allowed, path: target } = await this.sessionTarget(id, rel);
+    try {
+      const opened = openSessionFile(cwd, target, allowed);
+      try {
+        return opened.realFile;
+      } finally {
+        fs.closeSync(opened.fd);
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return target;
+      throw err;
+    }
   }
 
   // ------------------------------------------------------------ PR watch
@@ -3890,6 +3932,7 @@ export class SessionHub {
     this.minutesSummaryRuns.clear();
     this.knowledge.dispose();
     this.minutes.dispose();
+    this.previews.dispose();
     await this.customSpeech.stop();
     await Promise.all([...this.live.keys()].map((id) => this.dispose(id)));
   }

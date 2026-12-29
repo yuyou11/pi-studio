@@ -98,6 +98,8 @@ import {
   worktreeDir,
 } from '../agent/app-paths';
 import { readWorkspaceFile } from '../agent/files';
+import { PREVIEW_SCHEME, type PreviewOpenResult } from '@shared/preview';
+import { PreviewStreamRegistry, issuePreviewStream } from './preview-stream';
 import { WORKSPACE_WEB_PARTITION, workspaceHttpUrl } from '@shared/workspace-web';
 import { localPath } from '../agent/local-path';
 import { RemoteClient, pingRemote } from '../agent/remote/client';
@@ -167,6 +169,10 @@ protocol.registerSchemesAsPrivileged([
     scheme: MINUTES_AUDIO_SCHEME,
     privileges: { standard: true, secure: true, stream: true },
   },
+  {
+    scheme: PREVIEW_SCHEME,
+    privileges: { standard: true, secure: true, stream: true },
+  },
 ]);
 /** Serves plugin pages and relays their calls; main never runs plugin code itself. */
 const pluginServer = new PluginServer({
@@ -177,6 +183,7 @@ const artifactWindows = new ArtifactWindows({
   dataDir: () => dataDir(),
   remote: () => activeRemote,
 });
+const previewStreams = new PreviewStreamRegistry();
 let win: BrowserWindow | null = null;
 let settingsWin: BrowserWindow | null = null;
 let tray: Tray | null = null;
@@ -1370,6 +1377,26 @@ const handlers: MainHandlers = {
     });
     return result.response === 0 ? readWorkspaceFile(path.dirname(real), real) : null;
   },
+  'preview:localFile': async (input) => {
+    if (!win) return null;
+    const file = localPath(input);
+    const real = localPath(fs.realpathSync(file));
+    const result = await dialog.showMessageBox(win, {
+      type: 'question',
+      message: tr('panel.workspaceLocalConfirm'),
+      detail: real,
+      buttons: [tr('panel.openWorkspaceTarget'), tr('dialog.cancel')],
+      defaultId: 1,
+      cancelId: 1,
+      noLink: true,
+    });
+    if (result.response !== 0) return null;
+    return agent.call<PreviewOpenResult | null>('host:previewFile', real);
+  },
+  'preview:stream': async (sid, rel) => {
+    const abs = await agent.call<string>('host:sessionPath', sid, rel);
+    return issuePreviewStream(previewStreams, async () => abs, String(sid), String(rel));
+  },
   'app:openTargets': () => openTargets(),
   'terminal:shells': () => terminalShells(),
   'terminal:list': (sessionId) => terminals.list(sessionId),
@@ -1408,6 +1435,8 @@ const LOCAL_ONLY = new Set<string>([
   'sessions:openPath',
   'minutes:reveal',
   'workspace:localFile',
+  'preview:localFile',
+  'preview:stream',
   'update:install',
 ]);
 
@@ -1535,6 +1564,7 @@ void app.whenReady().then(async () => {
   if (DEMO || (DEMO_ALLOWED && !projects().length)) ensureDemoProject();
   protocol.handle(PLUGIN_SCHEME, (request) => pluginServer.handle(request.url));
   protocol.handle(MINUTES_AUDIO_SCHEME, (request) => serveMinutesAudio(request, dataDir()));
+  protocol.handle(PREVIEW_SCHEME, (request) => previewStreams.handle(request));
   registerIpc();
   void applyServe();
   void applyP2P();

@@ -3,11 +3,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TextDecoder } from 'node:util';
 import type { WorkspaceFileContent } from '../shared/protocol';
+import {
+  PREVIEW_IMAGE_EXTENSIONS,
+  PREVIEW_IMAGE_MAX_PIXELS,
+  PREVIEW_INLINE_MAX_BYTES,
+  PREVIEW_MEDIA_TYPES,
+  PREVIEW_TEXT_MAX_BYTES,
+  imageDimensions,
+  previewExtension,
+  sniffImageMime,
+} from '../shared/preview';
 import { findInText, SEARCH_MAX_MATCHES, type SearchResult } from '../shared/text-search';
 
-/** One preview cap for every file preview: text, image and media. */
-export const MAX_PREVIEW_BYTES = 300 * 1024 * 1024;
-export const MAX_FILE_BYTES = MAX_PREVIEW_BYTES;
+/** Header probe budget for image dimension checks before reading full content. */
+export const IMAGE_HEADER_MAX_BYTES = 1024 * 1024;
 
 export function inside(root: string, candidate: string) {
   const relative = path.relative(root, candidate);
@@ -50,8 +59,19 @@ export async function locateSessionFile(root: string, rel: string, list: () => P
   return match ?? rel;
 }
 
-/** Bytes of a regular file in the session or an exact session output, or null when it is not a file or larger than `max`. */
-function readSessionBytes(root: string, rel: string, max: number, allowedFiles: readonly string[] = []): Buffer | null {
+export interface OpenedSessionFile {
+  fd: number;
+  stat: fs.Stats;
+  realFile: string;
+}
+
+const OPEN_FLAGS = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0);
+
+/**
+ * Open a session file without following a swapped leaf symlink and confirm its realpath stays
+ * inside the session (or names an exact session output). The caller owns the returned descriptor.
+ */
+export function openSessionFile(root: string, rel: string, allowedFiles: readonly string[] = []): OpenedSessionFile {
   if (typeof root !== 'string' || typeof rel !== 'string' || !rel || rel.includes('\0'))
     throw new Error('Invalid session file path');
   const absolute = resolveSessionPath(root, rel, allowedFiles);
@@ -67,31 +87,42 @@ function readSessionBytes(root: string, rel: string, max: number, allowedFiles: 
   const allowed = inside(realRoot, realFile) || allowedRealFiles.some((file) => samePath(file, realFile));
   if (!allowed) throw new Error('Path outside the session');
   // NONBLOCK prevents special files (e.g. named pipes) from hanging before fstat.
-  const fd = fs.openSync(
-    realFile,
-    fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK || 0) | (fs.constants.O_NOFOLLOW || 0),
-  );
+  const fd = fs.openSync(realFile, OPEN_FLAGS);
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.size > max) return null;
     // Recheck after opening, so a swapped symlink cannot supply an outside file.
     const current = fs.realpathSync(absolute);
     const currentAllowed = inside(realRoot, current) || allowedRealFiles.some((file) => samePath(file, current));
     if (!currentAllowed || current !== realFile) throw new Error('Path outside the session');
     const currentStat = fs.statSync(current);
     if (currentStat.dev !== stat.dev || currentStat.ino !== stat.ino) throw new Error('File changed while opening');
-    // Size the buffer to the file instead of reserving the whole limit: images, media and
-    // text share the 300 MiB preview cap, and a small file should not allocate that much.
-    const buffer = Buffer.alloc(stat.size + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const count = fs.readSync(fd, buffer, length, buffer.length - length, null);
-      if (!count) break;
-      length += count;
-    }
-    // The extra byte detects a file that grew while it was being read.
-    if (length > stat.size || length > max) return null;
-    return buffer.subarray(0, length);
+    return { fd, stat, realFile };
+  } catch (err) {
+    fs.closeSync(fd);
+    throw err;
+  }
+}
+
+/** Read an opened regular file from offset 0, sized to the file instead of the limit. */
+export function readOpenedFile(fd: number, stat: fs.Stats, max: number): Buffer | null {
+  if (!stat.isFile() || stat.size > max) return null;
+  const buffer = Buffer.alloc(stat.size + 1);
+  let length = 0;
+  while (length < buffer.length) {
+    const count = fs.readSync(fd, buffer, length, buffer.length - length, length);
+    if (!count) break;
+    length += count;
+  }
+  // The extra byte detects a file that grew while it was being read.
+  if (length > stat.size || length > max) return null;
+  return buffer.subarray(0, length);
+}
+
+/** Bytes of a regular file in the session or an exact session output, or null when not a file or larger than `max`. */
+function readSessionBytes(root: string, rel: string, max: number, allowedFiles: readonly string[] = []): Buffer | null {
+  const { fd, stat } = openSessionFile(root, rel, allowedFiles);
+  try {
+    return readOpenedFile(fd, stat, max);
   } finally {
     fs.closeSync(fd);
   }
@@ -101,7 +132,7 @@ export function readSessionFile(
   root: string,
   rel: string,
   allowedFiles: readonly string[] = [],
-  maxBytes = MAX_FILE_BYTES,
+  maxBytes = PREVIEW_TEXT_MAX_BYTES,
 ): string | null {
   const content = readSessionBytes(root, rel, maxBytes, allowedFiles);
   if (!content || content.includes(0)) return null;
@@ -141,35 +172,7 @@ export async function searchSessionFiles(
   return { matches, truncated: false };
 }
 
-export const MAX_IMAGE_BYTES = MAX_PREVIEW_BYTES;
-const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp']);
-const MAGIC: [string, (b: Buffer) => boolean][] = [
-  ['image/png', (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))],
-  ['image/jpeg', (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff],
-  ['image/gif', (b) => b.subarray(0, 4).toString('latin1') === 'GIF8'],
-  [
-    'image/webp',
-    (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP',
-  ],
-  ['image/bmp', (b) => b.subarray(0, 2).toString('latin1') === 'BM'],
-];
-
-export const isImagePath = (rel: string) => IMAGE_EXTENSIONS.has(path.extname(rel).slice(1).toLowerCase());
-
-export const MAX_MEDIA_BYTES = MAX_PREVIEW_BYTES;
-const MEDIA_TYPES: Record<string, { mimeType: string; kind: 'audio' | 'video' }> = {
-  mp3: { mimeType: 'audio/mpeg', kind: 'audio' },
-  wav: { mimeType: 'audio/wav', kind: 'audio' },
-  m4a: { mimeType: 'audio/mp4', kind: 'audio' },
-  aac: { mimeType: 'audio/aac', kind: 'audio' },
-  ogg: { mimeType: 'audio/ogg', kind: 'audio' },
-  opus: { mimeType: 'audio/ogg', kind: 'audio' },
-  flac: { mimeType: 'audio/flac', kind: 'audio' },
-  mp4: { mimeType: 'video/mp4', kind: 'video' },
-  m4v: { mimeType: 'video/mp4', kind: 'video' },
-  webm: { mimeType: 'video/webm', kind: 'video' },
-  mov: { mimeType: 'video/quicktime', kind: 'video' },
-};
+export const isImagePath = (rel: string) => PREVIEW_IMAGE_EXTENSIONS.has(previewExtension(rel));
 
 /** An audio or video file inside `root` as a data URL, for the preview player; the extension decides the type. */
 export function readSessionMedia(
@@ -177,9 +180,9 @@ export function readSessionMedia(
   rel: string,
   allowedFiles: readonly string[] = [],
 ): { kind: 'audio' | 'video'; mimeType: string; src: string } | null {
-  const type = MEDIA_TYPES[path.extname(rel).slice(1).toLowerCase()];
+  const type = PREVIEW_MEDIA_TYPES[previewExtension(rel)];
   if (!type) return null;
-  const content = readSessionBytes(root, rel, MAX_MEDIA_BYTES, allowedFiles);
+  const content = readSessionBytes(root, rel, PREVIEW_INLINE_MAX_BYTES, allowedFiles);
   return content ? { ...type, src: `data:${type.mimeType};base64,${content.toString('base64')}` } : null;
 }
 
@@ -189,18 +192,40 @@ export function readWorkspaceFile(root: string, file: string): WorkspaceFileCont
   if (!inside(fs.realpathSync(root), fs.realpathSync(target))) throw new Error('Path outside the session');
   if (!fs.statSync(target).isFile()) throw new Error('Not a file');
   if (isImagePath(file)) return { image: readSessionImage(root, file)?.src ?? null };
-  if (MEDIA_TYPES[path.extname(file).slice(1).toLowerCase()]) return { media: readSessionMedia(root, file) };
+  if (PREVIEW_MEDIA_TYPES[previewExtension(file)]) return { media: readSessionMedia(root, file) };
   return { text: readSessionFile(root, file) };
 }
 
-/** A raster image inside `root` as a data URL; the bytes, not the extension, decide the type. SVG is never served. */
+/**
+ * A raster image inside `root` as a data URL; the bytes, not the extension, decide the type.
+ * SVG is never served. This inline chat path is capped at PREVIEW_INLINE_MAX_BYTES and checks
+ * the header dimensions before reading the content into memory.
+ */
 export function readSessionImage(
   root: string,
   rel: string,
   allowedFiles: readonly string[] = [],
 ): { mimeType: string; src: string } | null {
   if (!isImagePath(rel)) return null;
-  const content = readSessionBytes(root, rel, MAX_IMAGE_BYTES, allowedFiles);
-  const mimeType = content && MAGIC.find(([, test]) => test(content))?.[0];
-  return mimeType ? { mimeType, src: `data:${mimeType};base64,${content!.toString('base64')}` } : null;
+  const { fd, stat } = openSessionFile(root, rel, allowedFiles);
+  try {
+    if (!stat.isFile() || stat.size > PREVIEW_INLINE_MAX_BYTES) return null;
+    const header = Buffer.alloc(Math.min(stat.size, IMAGE_HEADER_MAX_BYTES));
+    let headerLength = 0;
+    while (headerLength < header.length) {
+      const count = fs.readSync(fd, header, headerLength, header.length - headerLength, headerLength);
+      if (!count) break;
+      headerLength += count;
+    }
+    const prefix = header.subarray(0, headerLength);
+    const mimeType = sniffImageMime(prefix);
+    if (!mimeType) return null;
+    const dimensions = imageDimensions(prefix);
+    if (!dimensions || dimensions.width * dimensions.height > PREVIEW_IMAGE_MAX_PIXELS) return null;
+    const content = readOpenedFile(fd, stat, PREVIEW_INLINE_MAX_BYTES);
+    if (!content) return null;
+    return { mimeType, src: `data:${mimeType};base64,${content.toString('base64')}` };
+  } finally {
+    fs.closeSync(fd);
+  }
 }

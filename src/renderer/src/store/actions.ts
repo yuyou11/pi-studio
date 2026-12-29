@@ -32,7 +32,7 @@ import type {
 } from '@shared/knowledge';
 import { encodeTaskMessage } from '@shared/task-message';
 import { typedText } from '@shared/skill-message';
-import { call, canTerminal, errText, modKey } from '@/lib/api';
+import { call, canTerminal, errText, isRemote, modKey } from '@/lib/api';
 import { resolveCodeProject } from '@/lib/code-project';
 import { bashCommand } from '@/lib/bash';
 import { getLocale, t } from '@/lib/i18n';
@@ -40,6 +40,7 @@ import { markdownSnapshotKey, putMarkdownSnapshot } from '@/lib/markdown-snapsho
 import { readMarkdownSnapshots } from '@/lib/markdown-snapshot-store';
 import type { BrowserTaskView } from '@shared/browser-task';
 import { workspaceHttpUrl, workspaceWebPartition } from '@shared/workspace-web';
+import { PREVIEW_INLINE_MAX_BYTES, type PreviewOpenResult } from '@shared/preview';
 import { cuePet } from '@/lib/pet-cue';
 import { showRequestToast } from '@/components/thread/RequestToast';
 import { playSound } from '@/lib/sounds';
@@ -111,9 +112,11 @@ import type {
   ChangedFile,
   Detail,
   FileDetail,
+  FileDocument,
   Item,
   ItemOf,
   Panels,
+  PreviewStream,
   SessionView,
   WorkspaceResource,
   WorkspaceResourceId,
@@ -2112,7 +2115,7 @@ export function togglePanel(id: string, panel: keyof Panels, open?: boolean) {
         v.panels[panel] = false;
         if (panel === 'files') {
           v.fileTabs = [];
-          v.fileDetail = null;
+          clearFileDetail(v);
         }
       });
   });
@@ -2150,7 +2153,10 @@ export function openWorkspaceResource(
         : resource.kind === 'file' && resource.detail.path === target.detail.path,
     );
     const resource: WorkspaceResource = existing ?? { ...target, id: `resource:${crypto.randomUUID()}` };
-    if (!existing) {
+    if (existing) {
+      // The existing tab keeps its own detail; release the document handle just opened for the duplicate.
+      if (target.kind === 'file') closePreviewDoc(id, docIdOf(target.detail));
+    } else {
       s.workspaceResources.push(resource);
       s.workspaceTabOrder = s.workspaceTabOrder.map((tab) => (tab === 'new' ? resource.id : tab));
     }
@@ -2247,11 +2253,13 @@ export function closeWorkspaceResource(id: string, tab: WorkspaceResourceId) {
     void call('browser-task:decide', id, resource.task.id, 'cancel').catch(fail);
     return;
   }
+  const docId = resource?.kind === 'file' ? docIdOf(resource.detail) : undefined;
   updateSession(id, (s) =>
     closeWorkspaceTab(s, tab, canTerminal, () => {
       s.workspaceResources = s.workspaceResources.filter((resource) => resource.id !== tab);
     }),
   );
+  closePreviewDoc(id, docId);
 }
 
 export function toggleWorkspaceVisibility(id: string) {
@@ -2263,12 +2271,20 @@ export function toggleWorkspaceExpanded(id: string) {
 }
 
 export function closeDetail(id: string) {
-  updateSession(id, (v) => closeWorkspaceTab(v, 'detail', canTerminal, () => void (v.detail = null)));
+  updateSession(id, (v) =>
+    closeWorkspaceTab(v, 'detail', canTerminal, () => {
+      const previous = v.detail;
+      v.detail = null;
+      closeReplacedDoc(id, previous, null);
+    }),
+  );
   writeWorkspaceTab(id, getApp().sessions[id]?.activeTab ?? null);
 }
 
 function showDetail(s: SessionView, detail: Detail) {
+  const previous = s.detail;
   s.detail = detail;
+  closeReplacedDoc(s.meta.id, previous, detail);
   activateWorkspaceTab(s, 'detail');
 }
 export function openPlan(id: string, key: string) {
@@ -2301,11 +2317,161 @@ export async function stopTasks(id: string) {
 }
 
 const IMAGE_FILE = /\.(png|jpe?g|gif|webp|bmp)$/i;
-const MEDIA_FILE = /\.(mp3|wav|m4a|aac|ogg|opus|flac|mp4|m4v|webm|mov)$/i;
+const ABSOLUTE_PATH = /^(?:[a-z]:[/\\]|[/\\])/i;
+
+/** The preview document handle a detail holds, if any. */
+function docIdOf(detail: FileDetail | Detail | null | undefined): string | undefined {
+  if (!detail || detail.type !== 'file') return undefined;
+  const document = detail.document;
+  return document && (document.kind === 'pdf' || document.kind === 'xlsx') ? document.docId : undefined;
+}
+
+function closePreviewDoc(id: string, docId: string | undefined) {
+  if (!docId) return;
+  try {
+    void Promise.resolve(call('sessions:previewClose', id, docId)).catch(() => undefined);
+  } catch {
+    // The host closing right away makes the release moot.
+  }
+}
+
+/** Release the previous document handle when a detail is replaced by one with a different handle. */
+function closeReplacedDoc(
+  id: string,
+  previous: FileDetail | Detail | null | undefined,
+  next: FileDetail | Detail | null | undefined,
+) {
+  const old = docIdOf(previous);
+  if (old && old !== docIdOf(next)) closePreviewDoc(id, old);
+}
 
 function setFileDetail(s: SessionView, detail: FileDetail) {
+  const id = s.meta.id;
+  const previous = s.meta.kind === 'work' ? s.detail : s.fileDetail;
   if (s.meta.kind === 'work') s.detail = detail;
   else s.fileDetail = detail;
+  closeReplacedDoc(id, previous, detail);
+}
+
+function clearFileDetail(s: SessionView) {
+  const previous = s.meta.kind === 'work' ? s.detail : s.fileDetail;
+  if (s.meta.kind === 'work') s.detail = null;
+  else s.fileDetail = null;
+  closeReplacedDoc(s.meta.id, previous, null);
+}
+
+function previewOpenOptions() {
+  return isRemote ? { maxInlineBytes: PREVIEW_INLINE_MAX_BYTES } : undefined;
+}
+
+async function previewStream(id: string | null, path: string): Promise<PreviewStream | undefined> {
+  if (!id || isRemote) return undefined;
+  try {
+    const info = await call('preview:stream', id, path);
+    return { url: info.url, mimeType: info.mimeType, sizeBytes: info.sizeBytes };
+  } catch {
+    return undefined;
+  }
+}
+
+function documentOf(result: PreviewOpenResult): FileDocument | undefined {
+  if (result.problem) return undefined;
+  switch (result.kind) {
+    case 'pdf':
+      return {
+        kind: 'pdf',
+        docId: result.docId,
+        pageCount: result.pageCount,
+        truncated: result.truncated,
+      };
+    case 'docx':
+      return {
+        kind: 'docx',
+        html: result.html,
+        truncated: result.truncated,
+        imagesSkipped: result.imagesSkipped,
+      };
+    case 'xlsx':
+      return {
+        kind: 'xlsx',
+        docId: result.docId,
+        sheets: result.sheets,
+        chunk: result.chunk,
+        truncated: result.truncated,
+        cellsTruncated: result.cellsTruncated,
+      };
+    default:
+      return undefined;
+  }
+}
+
+/** Turn a host preview result into the FileDetail the panels render. */
+async function normalizePreview(
+  id: string | null,
+  path: string,
+  line: number,
+  result: PreviewOpenResult,
+): Promise<FileDetail> {
+  const base: FileDetail = { type: 'file', path, line, loading: false, revision: result.revision };
+  if (result.problem) return { ...base, problem: result.problem };
+  switch (result.kind) {
+    case 'text':
+      return { ...base, text: result.text };
+    case 'image': {
+      if (result.inlineSrc) return { ...base, image: result.inlineSrc };
+      const stream = await previewStream(id, path);
+      return stream ? { ...base, image: stream.url, stream } : { ...base, image: null };
+    }
+    case 'media': {
+      if (result.inlineSrc) return { ...base, media: { kind: result.mediaKind, src: result.inlineSrc } };
+      const stream = await previewStream(id, path);
+      return stream
+        ? { ...base, media: { kind: result.mediaKind, src: stream.url }, stream }
+        : { ...base, media: null };
+    }
+    case 'pdf':
+    case 'docx':
+    case 'xlsx':
+      return { ...base, document: documentOf(result) };
+  }
+}
+
+function documentChanged(shown?: FileDocument, next?: FileDocument): boolean {
+  if (!shown || !next) return shown !== next;
+  if (shown.kind !== next.kind) return true;
+  if (shown.kind === 'pdf' && next.kind === 'pdf')
+    return shown.pageCount !== next.pageCount || shown.truncated !== next.truncated;
+  if (shown.kind === 'docx' && next.kind === 'docx')
+    return shown.html !== next.html || shown.truncated !== next.truncated || shown.imagesSkipped !== next.imagesSkipped;
+  if (shown.kind === 'xlsx' && next.kind === 'xlsx')
+    return (
+      shown.truncated !== next.truncated ||
+      shown.cellsTruncated !== next.cellsTruncated ||
+      JSON.stringify(shown.sheets) !== JSON.stringify(next.sheets) ||
+      shown.chunk.sheet !== next.chunk.sheet ||
+      shown.chunk.startRow !== next.chunk.startRow ||
+      shown.chunk.nextRow !== next.chunk.nextRow ||
+      shown.chunk.done !== next.chunk.done
+    );
+  return false;
+}
+
+/** Whether a refresh should replace the detail on screen; an unchanged revision keeps it. */
+function shouldReplaceDetail(shown: FileDetail, next: FileDetail): boolean {
+  if (shown.revision !== undefined && shown.revision === next.revision) return false;
+  if (
+    shown.revision !== next.revision ||
+    shown.text !== next.text ||
+    shown.image !== next.image ||
+    shown.error !== next.error ||
+    shown.media?.kind !== next.media?.kind ||
+    shown.media?.src !== next.media?.src ||
+    shown.stream?.mimeType !== next.stream?.mimeType ||
+    shown.stream?.sizeBytes !== next.stream?.sizeBytes ||
+    JSON.stringify(shown.problem ?? null) !== JSON.stringify(next.problem ?? null)
+  )
+    return true;
+  return documentChanged(shown.document, next.document);
 }
 
 const fileRequests = new Map<string, number>();
@@ -2345,7 +2511,7 @@ export async function openFileRef(path: string, line?: number, fallbackImage?: s
   updateSession(id, (v) => {
     const loading: FileDetail = { type: 'file', path: rel, line: target, loading: true };
     if (v.meta.kind === 'work') return showDetail(v, loading);
-    v.fileDetail = loading;
+    setFileDetail(v, loading);
     const known = v.fileTabs.find((t) => t.path === rel);
     if (known) known.pinned ||= pin;
     else {
@@ -2363,21 +2529,86 @@ export async function openFileRef(path: string, line?: number, fallbackImage?: s
   };
   const detail = await readFileDetail(id, rel, target, fallbackImage);
   if (stillShowing()) updateSession(id, (v) => setFileDetail(v, detail));
+  else closePreviewDoc(id, docIdOf(detail));
 }
 
 async function readFileDetail(id: string, path: string, line: number, fallbackImage?: string): Promise<FileDetail> {
-  const detail: FileDetail = { type: 'file', path, line, loading: false };
   try {
-    if (IMAGE_FILE.test(path) || fallbackImage) {
-      detail.image = (await call('sessions:readImage', id, path).catch(() => null))?.src ?? fallbackImage ?? null;
-    } else if (MEDIA_FILE.test(path)) {
-      const media = await call('sessions:readMedia', id, path).catch(() => null);
-      detail.media = media && { kind: media.kind, src: media.src };
-    } else detail.text = await call('sessions:readFile', id, path);
+    const result = await call('sessions:previewOpen', id, path, previewOpenOptions());
+    return await normalizePreview(id, path, line, result);
   } catch (err) {
-    detail.error = errText(err);
+    return {
+      type: 'file',
+      path,
+      line,
+      loading: false,
+      ...(fallbackImage ? { image: fallbackImage } : { error: errText(err) }),
+    };
   }
-  return detail;
+}
+
+/** Whether a slot still holds the same detail (immer drafts are proxies, so compare scalars). */
+function sameDetailSlot(current: FileDetail | Detail | null | undefined, expected: FileDetail): boolean {
+  return (
+    current?.type === 'file' &&
+    current.path === expected.path &&
+    current.revision === expected.revision &&
+    docIdOf(current) === docIdOf(expected)
+  );
+}
+
+/** Reopen the preview shown for this path (e.g. after its document handle expired) and replace it. */
+export async function reloadPreviewDetail(id: string, path: string): Promise<FileDetail | null> {
+  const s = getApp().sessions[id];
+  if (!s) return null;
+  const read = (line: number) =>
+    ABSOLUTE_PATH.test(path) && !isRemote ? previewLocalFile(path, line) : readFileDetail(id, path, line);
+
+  if (s.meta.kind === 'work' && s.detail?.type === 'file' && s.detail.path === path) {
+    const shown = s.detail;
+    const next = await read(shown.line);
+    if (!next) return null;
+    updateSession(id, (v) => {
+      if (sameDetailSlot(v.detail, shown)) setFileDetail(v, next);
+      else closePreviewDoc(id, docIdOf(next));
+    });
+    return next;
+  }
+  if (s.fileDetail?.path === path) {
+    const shown = s.fileDetail;
+    const next = await readFileDetail(id, path, shown.line);
+    updateSession(id, (v) => {
+      if (sameDetailSlot(v.fileDetail, shown)) setFileDetail(v, next);
+      else closePreviewDoc(id, docIdOf(next));
+    });
+    return next;
+  }
+  const resource = s.workspaceResources.find((item) => item.kind === 'file' && item.detail.path === path);
+  if (resource?.kind !== 'file') return null;
+  const shown = resource.detail;
+  const next = await read(shown.line);
+  if (!next) return null;
+  updateSession(id, (v) => {
+    const target = v.workspaceResources.find((item) => item.id === resource.id);
+    if (target?.kind !== 'file' || !sameDetailSlot(target.detail, shown)) return closePreviewDoc(id, docIdOf(next));
+    const previous = target.detail;
+    target.detail = next;
+    closeReplacedDoc(id, previous, next);
+  });
+  return next;
+}
+
+/** Open a session-relative workspace file from the New tab form. */
+export async function previewWorkspaceFile(id: string, path: string): Promise<FileDetail> {
+  const result = await call('sessions:previewOpen', id, path, previewOpenOptions());
+  return await normalizePreview(id, path, 1, result);
+}
+
+/** Open a local file already confirmed by main's dialog; null when the user cancels. */
+export async function previewLocalFile(path: string, line = 1): Promise<FileDetail | null> {
+  const result = await call('preview:localFile', path);
+  if (!result) return null;
+  return await normalizePreview(null, path, line, result);
 }
 /** Keep a previewed file's tab (a double click on the tab or the file). */
 export function pinFileTab(id: string, path: string) {
@@ -2396,7 +2627,7 @@ export function closeFileTab(id: string, path: string) {
   const showing = s.fileDetail?.path === path;
   updateSession(id, (v) => {
     v.fileTabs.splice(at, 1);
-    if (showing && !next) v.fileDetail = null;
+    if (showing && !next) clearFileDetail(v);
   });
   if (showing && next) void openFileRef(next.path);
 }
@@ -2603,17 +2834,10 @@ export async function refreshFiles(id: string, quiet = false) {
       !IMAGE_FILE.test(shown.path) ? (shown.image ?? undefined) : undefined,
     );
     // The user may have opened another file (even the same path again) while this read was pending.
-    if (
-      previewRefreshes.get(shown) === request &&
-      getApp().sessions[id]?.fileDetail === shown &&
-      (next.text !== shown.text ||
-        next.image !== shown.image ||
-        next.error !== shown.error ||
-        next.media?.kind !== shown.media?.kind ||
-        next.media?.src !== shown.media?.src)
-    ) {
-      updateSession(id, (v) => void (v.fileDetail = next));
-    }
+    if (previewRefreshes.get(shown) === request && getApp().sessions[id]?.fileDetail === shown) {
+      if (shouldReplaceDetail(shown, next)) updateSession(id, (v) => void setFileDetail(v, next));
+      else closePreviewDoc(id, docIdOf(next));
+    } else closePreviewDoc(id, docIdOf(next));
   }
   await listing;
 }

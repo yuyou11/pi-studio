@@ -1,9 +1,8 @@
 import { createHash } from 'node:crypto';
 import { promises as fs } from 'node:fs';
-import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
 import { basename, dirname, extname, join, relative, sep } from 'node:path';
 import type { KnowledgeSettings, KnowledgeSource } from '@shared/knowledge';
+import { ensurePdfjsGlobals, pdfjsWorkerSrc, quietPdfjs } from '../pdfjs-env';
 import {
   KB_CHUNK_YIELD_EVERY,
   KB_DOC_EXTS,
@@ -242,46 +241,8 @@ function capText(text: string): { text: string; truncated: boolean } {
   return { text: text.slice(0, KB_MAX_EXTRACTED_CHARS), truncated: true };
 }
 
-/** pdf.js and friends can be loud about fonts; keep those warnings out of the host log. */
-const RESET_LOG = /^(Warning|Info|Deprecated API usage):/;
-async function quietPdfjs<T>(fn: () => Promise<T>): Promise<T> {
-  const original = console.log;
-  console.log = (...args: unknown[]) => {
-    if (typeof args[0] === 'string' && RESET_LOG.test(args[0])) return;
-    original(...args);
-  };
-  try {
-    return await fn();
-  } finally {
-    console.log = original;
-  }
-}
-
-/**
- * pdf.js decides it is in a browser when `process.versions.electron` is set and
- * `process.type` is not "browser" — which is exactly the utilityProcess. Give it
- * the matrix type and a worker module it can import instead of a DOM Worker.
- */
-function pdfjsWorkerSrc(): string | null {
-  if (!process.versions.electron || !process.type || process.type === 'browser') return null;
-  try {
-    const require = createRequire(import.meta.url);
-    return pathToFileURL(require.resolve('pdfjs-dist/legacy/build/pdf.worker.mjs')).href;
-  } catch {
-    return null;
-  }
-}
-
 async function extractPdf(buffer: Buffer): Promise<string> {
-  const globalScope = globalThis as { DOMMatrix?: unknown };
-  if (!globalScope.DOMMatrix) {
-    try {
-      const canvas = (await import('@napi-rs/canvas')) as { DOMMatrix?: unknown };
-      if (canvas.DOMMatrix) globalScope.DOMMatrix = canvas.DOMMatrix;
-    } catch {
-      // pdf.js falls back to its own implementation when it can.
-    }
-  }
+  await ensurePdfjsGlobals();
   const { PDFParse } = await import('pdf-parse');
   const workerSrc = pdfjsWorkerSrc();
   if (workerSrc) PDFParse.setWorker(workerSrc);

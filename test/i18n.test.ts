@@ -31,4 +31,15 @@ describe('i18n', () => {
       }
     }
   });
+
+  it('keeps preview limits explicit and old file messages free of stale 300 MiB text', () => {
+    expect(translate('en', 'preview.tooLarge', { limit: '20 MiB' })).toBe('Too large to preview (limit 20 MiB)');
+    expect(translate('zh', 'preview.tooLargeRemote', { limit: '12 MiB' })).toBe(
+      '内容过大，无法在远程显示（上限 12 MiB）',
+    );
+    for (const key of ['file.noImage', 'file.noMedia', 'file.noPreview'] as const) {
+      expect(MESSAGES[key].en).not.toContain('300');
+      expect(MESSAGES[key].zh).not.toContain('300');
+    }
+  });
 });

@@ -169,7 +169,8 @@ const host = async (channel: string, ...args: unknown[]): Promise<unknown> => {
   if (channel === 'git:branchBases') return ['main', 'release'].map((name) => ({ ...commit, name }));
   if (channel === 'sessions:prThreads') return [];
   if (channel === 'sessions:files') return ['src/app.ts'];
-  if (channel === 'sessions:readFile') return 'file contents';
+  if (channel === 'sessions:previewOpen') return { kind: 'text', revision: 'rev', text: 'file contents' };
+  if (channel === 'sessions:previewClose') return undefined;
   if (channel === 'app:openTargets') return [];
   throw new Error(`Unexpected host call: ${channel}`);
 };
@@ -409,7 +410,7 @@ describe('Workspace tabs', () => {
     let paths = [path];
     invoke.mockImplementation(async (channel, ...args) => {
       if (channel === 'sessions:files') return paths;
-      if (channel === 'sessions:readFile') return text;
+      if (channel === 'sessions:previewOpen') return { kind: 'text', revision: text, text };
       if (channel === 'sessions:changeContent') return { before: 'start', after: text, binary: false };
       return host(channel, ...args);
     });
@@ -446,17 +447,19 @@ describe('Workspace tabs', () => {
   it('does not replace a newly opened file when an older preview refresh finishes', async () => {
     render(<MountedPanel />);
     await act(() => openFileRef('src/app.ts'));
-    const stale = deferred<string>();
+    const stale = deferred<{ kind: 'text'; revision: string; text: string }>();
     invoke.mockImplementation((channel, ...args) => {
-      if (channel === 'sessions:readFile')
-        return args[1] === 'src/app.ts' ? stale.promise : Promise.resolve('new file');
+      if (channel === 'sessions:previewOpen')
+        return args[1] === 'src/app.ts'
+          ? stale.promise
+          : Promise.resolve({ kind: 'text', revision: 'new', text: 'new file' });
       return host(channel, ...args);
     });
     invoke.mockClear();
     await panelOption('Refresh');
-    expect(invoke).toHaveBeenCalledWith('sessions:readFile', id, 'src/app.ts');
+    expect(invoke).toHaveBeenCalledWith('sessions:previewOpen', id, 'src/app.ts', undefined);
     await act(() => openFileRef('src/other.ts'));
-    await act(async () => stale.resolve('old file, updated'));
+    await act(async () => stale.resolve({ kind: 'text', revision: 'old', text: 'old file, updated' }));
     const filesTab = within(screen.getByRole('tabpanel', { name: 'Files' }));
     expect(filesTab.queryByTestId('file:src/app.ts')).toBeNull();
     expect(filesTab.getByTestId('file:src/other.ts').textContent).toBe('new file');
@@ -625,13 +628,13 @@ describe('Workspace tabs', () => {
     fireEvent.click(tab('Files'));
     expect(screen.getByRole('tabpanel', { name: 'Files' })).toBe(files);
     expect(screen.getAllByRole('tab', { name: 'Files' })).toHaveLength(1);
-    expect(invoke.mock.calls.filter(([channel]) => channel === 'sessions:readFile')).toHaveLength(1);
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'sessions:previewOpen')).toHaveLength(1);
   });
 
   it('opens typed relative paths, local paths, and URLs as separate workspace tabs', async () => {
     invoke.mockImplementation((channel, ...args) => {
-      if (channel === 'sessions:workspaceFile' || channel === 'workspace:localFile') {
-        return Promise.resolve({ text: 'file contents' });
+      if (channel === 'sessions:previewOpen' || channel === 'preview:localFile') {
+        return Promise.resolve({ kind: 'text', revision: 'rev', text: 'file contents' });
       }
       return host(channel, ...args);
     });
@@ -654,10 +657,10 @@ describe('Workspace tabs', () => {
       dock.getByRole('tab', { name: 'app.ts' }),
       dock.getByRole('tab', { name: 'Changes' }),
     ]);
-    expect(invoke).toHaveBeenCalledWith('sessions:workspaceFile', id, 'src/app.ts');
+    expect(invoke).toHaveBeenCalledWith('sessions:previewOpen', id, 'src/app.ts', undefined);
     await enter('/local/notes.txt');
     expect(await screen.findByRole('tabpanel', { name: 'notes.txt' })).toBeTruthy();
-    expect(invoke).toHaveBeenCalledWith('workspace:localFile', '/local/notes.txt');
+    expect(invoke).toHaveBeenCalledWith('preview:localFile', '/local/notes.txt');
 
     await enter('https://example.com/docs');
     const web = await screen.findByRole('tabpanel', { name: 'example.com' });
@@ -709,10 +712,22 @@ describe('Workspace tabs', () => {
   it('loads image, media and error previews in the Files tab without opening Details', async () => {
     const src = 'data:image/png;base64,iVBORw0KGgo=';
     invoke.mockImplementation(async (channel, ...args) => {
-      if (channel === 'sessions:readImage') return { src, mimeType: 'image/png' };
-      if (channel === 'sessions:readMedia')
-        return { kind: 'video', src: 'file:///project/video.mp4', mimeType: 'video/mp4' };
-      if (channel === 'sessions:readFile') throw new Error('File no longer exists');
+      if (channel === 'sessions:previewOpen') {
+        if (args[1] === 'photo.png')
+          return { kind: 'image', revision: 'r1', sizeBytes: 10, mimeType: 'image/png', inlineSrc: src };
+        if (args[1] === 'video.mp4')
+          return {
+            kind: 'media',
+            revision: 'r2',
+            sizeBytes: 10,
+            mediaKind: 'video',
+            mimeType: 'video/mp4',
+            inlineSrc: null,
+          };
+        if (args[1] === 'missing.txt') throw new Error('File no longer exists');
+      }
+      if (channel === 'preview:stream')
+        return { url: 'file:///project/video.mp4', mimeType: 'video/mp4', sizeBytes: 10 };
       return host(channel, ...args);
     });
     render(<MountedPanel />);

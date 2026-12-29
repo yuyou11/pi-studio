@@ -15,6 +15,7 @@ import type {
   UiRequest,
 } from '@shared/protocol';
 import type { PeerMessage } from '@shared/peer-message';
+import type { PreviewProblem, XlsxChunk, XlsxSheetMeta } from '@shared/preview';
 import type { PrEvent } from '@shared/pr-event';
 import type { Todo } from '@shared/todo-message';
 import type { TaskNotification } from '@shared/task-message';
@@ -213,16 +214,42 @@ export type Item =
 
 export type ItemOf<K extends Item['kind']> = Extract<Item, { kind: K }>;
 
+/** Short-lived local stream info for an image or media file too large to inline. */
+export interface PreviewStream {
+  url: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+/** A parsed document shown by the file preview. */
+export type FileDocument =
+  | { kind: 'pdf'; docId: string; pageCount: number; truncated: boolean }
+  | { kind: 'docx'; html: string; truncated: boolean; imagesSkipped: boolean }
+  | {
+      kind: 'xlsx';
+      docId: string;
+      sheets: XlsxSheetMeta[];
+      chunk: XlsxChunk;
+      truncated: boolean;
+      cellsTruncated: boolean;
+    };
+
 export interface FileDetail {
   type: 'file';
   path: string;
   line: number;
   start?: number;
   loading: boolean;
+  /** Host revision of the file when it was opened; unchanged revisions keep the current detail. */
+  revision?: string;
   text?: string | null;
   error?: string;
+  /** Why the host could not preview the file (unsupported, too large, encrypted, corrupt…). */
+  problem?: PreviewProblem;
   image?: string | null;
   media?: { kind: 'audio' | 'video'; src: string } | null;
+  stream?: PreviewStream;
+  document?: FileDocument;
 }
 
 export type Detail =
