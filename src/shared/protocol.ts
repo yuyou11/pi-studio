@@ -1289,6 +1289,10 @@ export const SUGGESTION_MAX_CONTEXT = 50;
 export const AUTO_REVIEW_DEFAULT_TIMEOUT = 60;
 export const AUTO_REVIEW_MIN_TIMEOUT = 3;
 export const AUTO_REVIEW_MAX_TIMEOUT = 120;
+/** How many subagents may run at once across the app; extra calls wait for a free slot. */
+export const SUBAGENT_CONCURRENCY_DEFAULT = 4;
+export const SUBAGENT_CONCURRENCY_MIN = 1;
+export const SUBAGENT_CONCURRENCY_MAX = 16;
 export const TERMINAL_DEFAULT_LINES = 50;
 export const TERMINAL_MAX_LINES = 500;
 export interface Settings {
@@ -1331,6 +1335,8 @@ export interface Settings {
   workIdeasModelId: string | null;
   /** Give working sessions request-time hints about other sessions in the same project. */
   sessionPeerHints: boolean;
+  /** How many subagents may run at once across the app; extra calls wait for a free slot. */
+  subagentConcurrency: number;
   /** Auto mode: a model reviews each call that no rule settles before it runs; off runs such calls unreviewed. */
   autoReview: boolean;
   /** `provider/model` the review asks; null follows the session's own model. */
@@ -2191,6 +2197,7 @@ export interface HostInternal {
   'host:locale'(locale: Locale): void;
   'host:prBarChanged'(): void;
   'host:compactionSettingsChanged'(): void;
+  'host:subagentConcurrencyChanged'(): void;
   'host:cancelLogins'(): void;
   'host:meta'(id: string): SessionMeta;
   /** Resolve a session file for main-process opening, including an exact session output path. */

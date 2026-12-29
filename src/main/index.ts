@@ -322,6 +322,7 @@ function applySettings() {
     void agent.call('host:locale', locale).catch(() => {});
     void agent.call('host:prBarChanged').catch(() => {});
     void agent.call('host:compactionSettingsChanged').catch(() => {});
+    void agent.call('host:subagentConcurrencyChanged').catch(() => {});
   }
   // Native chrome (title bar, menus, dialogs) follows the app's appearance.
   nativeTheme.themeSource = next.theme === 'light' || next.theme === 'dark' ? next.theme : 'system';

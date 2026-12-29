@@ -34,6 +34,7 @@ import { isEscapedLeadingSlash, unescapeLeadingSlash } from '@shared/leading-sla
 import { todoMessage } from '@shared/todo-message';
 import type { MinutesRecording } from '@shared/minutes';
 import { desktopCodemode } from './desktop-codemode';
+import { SubagentPool } from './subagent-pool';
 import { discoverModels } from './endpoints';
 import { opencodeGoProvider } from './opencode-go-catalog';
 import type {
@@ -428,6 +429,8 @@ export class SessionHub {
   private readonly prBases = new Map<string, string>();
   private prBar: PrBarSettings;
   private shuttingDown = false;
+  /** Subagents running anywhere in the app share the cap from Settings → General. */
+  private readonly subagents = new SubagentPool(() => this.storedSettings().subagentConcurrency);
 
   constructor(private readonly opts: HubOptions) {
     this.agentDir = opts.agentDir ?? getAgentDir();
@@ -1846,7 +1849,18 @@ export class SessionHub {
     const onAbort = () => stop.abort();
     run.signal?.addEventListener('abort', onAbort, { once: true });
     let text = '';
+    let release: (() => void) | undefined;
     try {
+      let waited = false;
+      release = await this.subagents.acquire(stop.signal, () => {
+        waited = true;
+        progress.activity = 'Waiting for a subagent slot';
+        report();
+      });
+      if (waited) {
+        progress.activity = 'Starting';
+        report();
+      }
       const agents = this.sessionAgents(live.id);
       const agent =
         agents.find((a) => a.name === run.agent) ?? (run.agent.startsWith('persona-') ? undefined : agents[0]);
@@ -1966,7 +1980,12 @@ export class SessionHub {
         session.dispose();
         this.requests.untagSession(session.sessionId);
       }
+    } catch (err) {
+      if (!release && stop.signal.aborted && !run.signal?.aborted)
+        throw new Error('The user stopped this subagent from the Background tasks panel.');
+      throw err;
     } finally {
+      release?.();
       run.signal?.removeEventListener('abort', onAbort);
       live.tasks.delete(run.id);
     }
@@ -3721,6 +3740,11 @@ export class SessionHub {
     for (const live of this.live.values()) {
       applyCompactionSettings(live.runtime.session.settingsManager);
     }
+  }
+
+  /** The subagent cap changed; hand out newly free slots to calls that were waiting. */
+  refreshSubagentConcurrency() {
+    this.subagents.refresh();
   }
 
   /** Keep the session's PR summary and the bar in step; the summary also survives a restart. */

@@ -12,6 +12,9 @@ import {
   AUTO_REVIEW_DEFAULT_TIMEOUT,
   CONTENT_FONT_SIZE_DEFAULT,
   DEFAULT_PALETTE,
+  SUBAGENT_CONCURRENCY_DEFAULT,
+  SUBAGENT_CONCURRENCY_MAX,
+  SUBAGENT_CONCURRENCY_MIN,
   SUGGESTION_DEFAULT_CONTEXT,
   TERMINAL_DEFAULT_LINES,
   type Settings,
@@ -43,6 +46,7 @@ export const DEFAULT_SETTINGS: Settings = {
   workIdeasModel: 'session',
   workIdeasModelId: null,
   sessionPeerHints: true,
+  subagentConcurrency: SUBAGENT_CONCURRENCY_DEFAULT,
   autoReview: true,
   autoReviewModel: null,
   autoReviewTimeout: AUTO_REVIEW_DEFAULT_TIMEOUT,
@@ -76,6 +80,10 @@ export const DEFAULT_SETTINGS: Settings = {
 export function normalizeSettings(raw: Partial<Settings> & Record<string, unknown>): Settings {
   const next: Settings = { ...DEFAULT_SETTINGS, ...raw };
   next.contextCompression = normalizeContextCompression(raw.contextCompression);
+  const concurrency = Math.round(Number(raw.subagentConcurrency));
+  next.subagentConcurrency = Number.isFinite(concurrency)
+    ? Math.min(SUBAGENT_CONCURRENCY_MAX, Math.max(SUBAGENT_CONCURRENCY_MIN, concurrency))
+    : SUBAGENT_CONCURRENCY_DEFAULT;
   if (!(SPEECH_MODEL_IDS as readonly string[]).includes(next.speechModel)) {
     next.speechModel = DEFAULT_SPEECH_MODEL;
   }

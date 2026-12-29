@@ -264,6 +264,11 @@ export const settings = defineMessages({
     en: 'Share a few titles, descriptions and statuses with the model while it works in the same project. This does not automatically load other conversations.',
     zh: '工作时让模型看到同项目少量会话的标题、描述和状态，不会自动读入其他会话的对话。',
   },
+  'settings.subagentConcurrency': { en: 'Concurrent subagents', zh: '子智能体并发上限' },
+  'settings.subagentConcurrency.hint': {
+    en: 'Subagents that may run at once across the app; extra calls wait for a free slot.',
+    zh: '整个应用同时运行的子智能体数量；达到上限后，新的子智能体会等待空闲位置。',
+  },
   'settings.aiTools': { en: 'AI tools', zh: 'AI 工具' },
   'settings.aiTools.sub': { en: 'Let the AI operate these pages for you.', zh: '让 AI 在对话里替你操作这些页面。' },
   'settings.aiTools.tip': {

@@ -51,6 +51,9 @@ import {
   CONTENT_FONT_SIZE_MIN,
   SUGGESTION_DEFAULT_CONTEXT,
   SUGGESTION_MAX_CONTEXT,
+  SUBAGENT_CONCURRENCY_DEFAULT,
+  SUBAGENT_CONCURRENCY_MAX,
+  SUBAGENT_CONCURRENCY_MIN,
   TERMINAL_DEFAULT_LINES,
   TERMINAL_MAX_LINES,
   UI_FONT_SIZE_DEFAULT,
@@ -900,6 +903,15 @@ export function SettingsApp() {
                   aria-label={t('settings.sessionPeerHints')}
                   checked={settings.sessionPeerHints !== false}
                   onCheckedChange={(v) => void patch({ sessionPeerHints: v })}
+                />
+              </Row>
+              <Row title={t('settings.subagentConcurrency')} hint={t('settings.subagentConcurrency.hint')}>
+                <CountInput
+                  value={settings.subagentConcurrency ?? SUBAGENT_CONCURRENCY_DEFAULT}
+                  min={SUBAGENT_CONCURRENCY_MIN}
+                  max={SUBAGENT_CONCURRENCY_MAX}
+                  label={t('settings.subagentConcurrency')}
+                  onCommit={(n) => void patch({ subagentConcurrency: n })}
                 />
               </Row>
             </Panel>
