@@ -265,6 +265,9 @@ export const CHAT_TOOL_NAMES: readonly string[] = [
 
 const DENIED = 'The user denied this tool call. Ask how they want to proceed.';
 
+/** Characters of a subagent report returned to the calling model before it is clipped. */
+const TASK_REPORT_MAX_CHARS = 50_000;
+
 /** A `workdir` the model asked for: resolved against the session folder, and refused when it is not a folder. */
 
 export function createDesktopKit(host: KitHost): ExtensionFactory {
@@ -1226,7 +1229,7 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
                   id,
                   { title: params.description, state },
                   `Background task "${params.description}" finished.`,
-                  clip(report, 20000),
+                  clip(report, TASK_REPORT_MAX_CHARS),
                 );
               },
               (err: Error) => {
@@ -1284,7 +1287,7 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
           if (signal?.aborted) throw new Error('Subagent aborted');
           if (!text) throw new Error('Subagent produced no report');
           return {
-            content: [{ type: 'text', text: clip(text, 20000) }],
+            content: [{ type: 'text', text: clip(text, TASK_REPORT_MAX_CHARS) }],
             details: { ...shown, stats, progress, summary: subagentSummary(stats), text },
           };
         },
