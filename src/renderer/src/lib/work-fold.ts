@@ -61,12 +61,13 @@ function sameEntries(cached: WorkFoldItem, entries: readonly WorkFoldEntry[]) {
 }
 
 /**
- * Replace each run of tool groups and background task notices followed by assistant text with one
- * display-only fold.
+ * Replace each run of tool groups and background task notices followed by assistant text or a user
+ * message inserted mid-turn with one display-only fold.
  *
- * The fold keys and nested group references are cached by the text item, so streaming deltas and
- * unrelated transcript rows do not remount existing folds. The cache is updated in place; callers
- * keep one map per transcript.
+ * The fold keys and nested group references are cached by the following item, so streaming deltas
+ * and unrelated transcript rows do not remount existing folds. A foot summary that precedes a
+ * mid-turn user message stays outside its fold. The cache is updated in place; callers keep one map
+ * per transcript.
  */
 export function foldWorkItems(
   items: readonly Item[],
@@ -83,7 +84,30 @@ export function foldWorkItems(
     entries = [];
   };
 
-  for (const item of items) {
+  const pushFold = (boundary: { key: string; workOpen?: boolean }) => {
+    const folded = entries;
+    const key = `workFold:${boundary.key}`;
+    const open = boundary.workOpen ?? expandedByDefault;
+    const cached = cache.get(key);
+    const fold: WorkFoldItem =
+      cached && sameEntries(cached, folded) && cached.open === open
+        ? cached
+        : {
+            kind: 'workFold',
+            key,
+            textKey: boundary.key,
+            entries: folded,
+            open,
+            ...workFoldCounts(folded),
+          };
+    cache.set(key, fold);
+    used.add(key);
+    result.push(fold);
+    entries = [];
+  };
+
+  for (let i = 0; i < items.length; i += 1) {
+    const item = items[i];
     if (item.kind === 'group') {
       entries.push(item);
       continue;
@@ -93,26 +117,18 @@ export function foldWorkItems(
       entries.push(item);
       continue;
     }
-    if (item.kind === 'text' && item.text && entries.length && visibleWork(entries)) {
-      const folded = entries;
-      const key = `workFold:${item.key}`;
-      const open = item.workOpen ?? expandedByDefault;
-      const cached = cache.get(key);
-      const fold: WorkFoldItem =
-        cached && sameEntries(cached, folded) && cached.open === open
-          ? cached
-          : {
-              kind: 'workFold',
-              key,
-              textKey: item.key,
-              entries: folded,
-              open,
-              ...workFoldCounts(folded),
-            };
-      cache.set(key, fold);
-      used.add(key);
-      result.push(fold, item);
-      entries = [];
+    // History puts a turn's foot summary before the next user message, including one inserted
+    // while this turn was still running. Fold the work before that foot, leaving the foot visible.
+    const next = items[i + 1];
+    if (item.kind === 'foot' && next?.kind === 'user' && entries.length && visibleWork(entries)) {
+      pushFold(next);
+      result.push(item);
+      continue;
+    }
+    const boundary = item.kind === 'user' ? item : item.kind === 'text' && item.text ? item : undefined;
+    if (boundary && entries.length && visibleWork(entries)) {
+      pushFold(boundary);
+      result.push(item);
       continue;
     }
     flushEntries();

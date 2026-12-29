@@ -1037,8 +1037,8 @@ function setThoughtsOpen(sid: string, key: string, open: boolean) {
 }
 function setWorkFoldOpen(sid: string, textKey: string, open: boolean) {
   updateSession(sid, (v) => {
-    const text = findByKey(v, textKey);
-    if (text?.kind === 'text') text.workOpen = open;
+    const target = findByKey(v, textKey);
+    if (target?.kind === 'text' || target?.kind === 'user') target.workOpen = open;
   });
 }
 

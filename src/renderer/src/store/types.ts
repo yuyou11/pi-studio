@@ -64,7 +64,7 @@ export type WorkFoldEntry = ToolGroupItem | TaskEventItem;
 export interface WorkFoldItem {
   kind: 'workFold';
   key: string;
-  /** The following text item; its `workOpen` stores the user's explicit choice. */
+  /** The following text or inserted user item; its `workOpen` stores the user's explicit choice. */
   textKey: string;
   entries: WorkFoldEntry[];
   open: boolean;
@@ -92,6 +92,8 @@ export type Item =
       exited?: boolean;
       /** This message was typed in the Composer, rather than sent by an app action. */
       predictAfter?: boolean;
+      /** Explicit fold choice for the tool groups before this message in the transcript view. */
+      workOpen?: boolean;
       /** What was sent, so a failed delivery can be restored as a draft. */
       submission?: DraftSubmission;
       wire?: string;

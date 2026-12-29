@@ -177,6 +177,42 @@ it('starts a new summary before each assistant text block', () => {
   expect(screen.getByRole('button', { name: 'Thought · First thought' })).toBeTruthy();
 });
 
+it('folds work before a user message inserted mid-turn', () => {
+  const session = emptySession(meta);
+  session.loaded = true;
+  replay(
+    session,
+    [
+      { role: 'user', content: 'Start' },
+      {
+        role: 'assistant',
+        content: [{ type: 'thinking', thinking: 'First thought' }, readCall('read-1', 'src/a.ts')],
+      },
+      result('read-1', 'read'),
+      { role: 'user', content: 'Also do this' },
+      {
+        role: 'assistant',
+        content: [{ type: 'thinking', thinking: 'Second thought' }, runCall('bash-1', 'npm test')],
+      },
+      result('bash-1', 'bash'),
+      { role: 'assistant', content: [{ type: 'text', text: 'Done.' }] },
+    ],
+    'normal',
+  );
+  show(session);
+
+  expect(document.querySelectorAll('[data-work-fold]')).toHaveLength(2);
+  const first = screen.getByRole('button', { name: '1 thinking round · 1 file read' });
+  const second = screen.getByRole('button', { name: '1 thinking round · 1 command' });
+  expect(first.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.getByText('Also do this')).toBeTruthy();
+
+  fireEvent.click(first);
+  expect(first.getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByRole('button', { name: 'Thought · First thought' })).toBeTruthy();
+  expect(second.getAttribute('aria-expanded')).toBe('false');
+});
+
 it('keeps the fold open by default in detail view modes', () => {
   const session = emptySession(meta);
   session.loaded = true;
