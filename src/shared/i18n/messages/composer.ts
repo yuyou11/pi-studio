@@ -162,6 +162,12 @@ export const composer = defineMessages({
   'composer.imageTooBig': { en: '{name}: image exceeds {size}', zh: '{name}：图片超过 {size}' },
   'composer.fileReadFailed': { en: 'Cannot read {name}', zh: '无法读取 {name}' },
 
+  'drop.addFiles': { en: 'Drop files or images here to add them', zh: '文件或图片拖动到此处即可添加' },
+  'drop.imageLimit': {
+    en: 'Images: up to {n}, {size} each',
+    zh: '图片限制：最多 {n} 张，每张 {size}',
+  },
+
   'mention.diff': { en: 'Working tree changes', zh: '工作区变更' },
   'mention.diffHint': { en: '{files} files · +{add} −{del}', zh: '{files} 个文件 · +{add} −{del}' },
   'mention.diffNone': { en: 'No changes', zh: '没有变更' },

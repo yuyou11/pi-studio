@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { AttachmentTiles } from '@/components/common/Attachments';
 import { ContextCards } from '@/components/composer/ContextCards';
+import { FileDropZone } from '@/components/composer/FileDropZone';
 import { CodeComposer, WorkComposer } from '@/components/composer/Composers';
 import { copyText } from '@/components/common/Copy';
 import { InlineEdit } from '@/components/common/InlineEdit';
@@ -900,43 +901,45 @@ export function Main() {
   // scrollbar and shift the whole pane sideways for the duration of the animation.
   return (
     <main className="flex h-full min-w-0 flex-col overflow-hidden bg-background">
-      <Header sid={page ? undefined : (sessionId ?? undefined)} title={title} />
-      <div className="relative flex min-h-0 flex-1 flex-col">
-        {minutesPage ? (
-          <div key="page-minutes" className="pane-enter flex min-h-0 flex-1 flex-col">
-            {minutesPane}
-          </div>
-        ) : leavingMinutes ? (
-          <>
-            <div
-              key="page-minutes"
-              aria-hidden
-              className="minutes-page-leave pointer-events-none absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden bg-background"
-            >
+      <FileDropZone enabled={!page && !minutesPage && !leavingMinutes}>
+        <Header sid={page ? undefined : (sessionId ?? undefined)} title={title} />
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          {minutesPage ? (
+            <div key="page-minutes" className="pane-enter flex min-h-0 flex-1 flex-col">
               {minutesPane}
             </div>
-            {heavySwitch ? (
-              <>
-                {heldPane.current}
-                <div aria-hidden className="absolute inset-0 z-10 grid place-items-center bg-background">
-                  <span className="spark switch-spark" />
-                </div>
-              </>
-            ) : (
-              animatedPane
-            )}
-          </>
-        ) : heavySwitch ? (
-          <>
-            {heldPane.current}
-            <div aria-hidden className="absolute inset-0 z-10 grid place-items-center bg-background">
-              <span className="spark switch-spark" />
-            </div>
-          </>
-        ) : (
-          animatedPane
-        )}
-      </div>
+          ) : leavingMinutes ? (
+            <>
+              <div
+                key="page-minutes"
+                aria-hidden
+                className="minutes-page-leave pointer-events-none absolute inset-0 z-20 flex min-h-0 flex-col overflow-hidden bg-background"
+              >
+                {minutesPane}
+              </div>
+              {heavySwitch ? (
+                <>
+                  {heldPane.current}
+                  <div aria-hidden className="absolute inset-0 z-10 grid place-items-center bg-background">
+                    <span className="spark switch-spark" />
+                  </div>
+                </>
+              ) : (
+                animatedPane
+              )}
+            </>
+          ) : heavySwitch ? (
+            <>
+              {heldPane.current}
+              <div aria-hidden className="absolute inset-0 z-10 grid place-items-center bg-background">
+                <span className="spark switch-spark" />
+              </div>
+            </>
+          ) : (
+            animatedPane
+          )}
+        </div>
+      </FileDropZone>
     </main>
   );
 }

@@ -339,23 +339,15 @@ function ComposerCard({
   children: ReactNode;
 }) {
   const input = useRef<ComposerHandle>(null);
-  const [drag, setDrag] = useState(false);
   return (
     // Clicking the card's padding brings focus back to the editor.
     // oxlint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions
     <div
-      className={cn('relative rounded-3xl surface-flat bg-card px-2.5 pt-3 pb-2', drag && 'ring-2 ring-primary/50')}
+      className="relative rounded-3xl surface-flat bg-card px-2.5 pt-3 pb-2"
       onClick={(e) => e.target === e.currentTarget && input.current?.focus()}
     >
       <Clawd mood={mood} />
-      <ComposerInput
-        ref={input}
-        placeholder={placeholder}
-        minRows={2}
-        maxHeight={maxHeight}
-        className="px-2"
-        onDragState={setDrag}
-      />
+      <ComposerInput ref={input} placeholder={placeholder} minRows={2} maxHeight={maxHeight} className="px-2" />
       <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
         <div className="flex max-w-full items-center gap-0.5">{leading}</div>
         <div className="flex min-w-0 flex-[1_1_11rem] items-center justify-end gap-0.5">{children}</div>

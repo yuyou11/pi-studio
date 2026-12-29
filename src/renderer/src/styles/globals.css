@@ -119,6 +119,58 @@
   @apply relative flex min-w-0 shrink-0 items-center gap-1.5 border-b-2 border-transparent px-3 text-xs text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring data-[state=active]:border-primary data-[state=active]:bg-card data-[state=active]:text-foreground;
 }
 
+/* Dragging files over the conversation: a tinted glass layer whose blur and opacity animate in
+   and out. It stays mounted (visibility-hidden when closed) so both directions can transition.
+   The hint rises slightly with the glass; reduced motion shows and hides it at once. */
+.file-drop-overlay {
+  visibility: hidden;
+  opacity: 0;
+  background: color-mix(in srgb, var(--background) 55%, transparent);
+  backdrop-filter: blur(0) saturate(1);
+  transition:
+    opacity 180ms ease-out,
+    backdrop-filter 180ms ease-out,
+    visibility 0s linear 180ms;
+}
+.file-drop-overlay[data-open] {
+  visibility: visible;
+  opacity: 1;
+  backdrop-filter: blur(24px) saturate(1.15);
+  transition:
+    opacity 180ms ease-out,
+    backdrop-filter 180ms ease-out,
+    visibility 0s;
+}
+/* Composited once, imperceptibly, after mount so the first drag does not pay for building the
+   layer and compiling the shader. `data-warm="off"` snaps it shut without a transition. */
+.file-drop-overlay[data-warm] {
+  transition: none;
+}
+.file-drop-overlay[data-warm='']:not([data-open]) {
+  visibility: visible;
+  opacity: 0.01;
+  backdrop-filter: blur(24px) saturate(1.15);
+}
+.file-drop-overlay .drop-hint {
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+  transition:
+    opacity 180ms ease-out,
+    transform 180ms ease-out;
+}
+.file-drop-overlay[data-open] .drop-hint {
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .file-drop-overlay,
+  .file-drop-overlay[data-open],
+  .file-drop-overlay .drop-hint,
+  .file-drop-overlay[data-open] .drop-hint {
+    transition: none;
+  }
+}
+
 /* Mark the insertion edge without resizing the neighboring tabs. */
 .workspace-tab[data-insert]::after {
   @apply pointer-events-none absolute inset-y-1 w-0.5 rounded-full bg-ring content-[''];

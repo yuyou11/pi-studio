@@ -6,7 +6,6 @@ import {
   useRef,
   useState,
   type ClipboardEvent,
-  type DragEvent,
   type KeyboardEvent,
   type MouseEvent,
   type ReactNode,
@@ -95,7 +94,8 @@ function acceptPaste(key: string, text: string, selection: [number, number], rev
   else drafts.recover(key, { text, attachments: [], label: t('composer.pastedText') });
 }
 
-function importFiles(
+/** Import dropped, picked or pasted files into a draft's attachment list. */
+export function importFiles(
   key: string,
   files: File[],
   pasted?: { text: string; selection: [number, number]; revision: number },
@@ -258,9 +258,8 @@ export const ComposerInput = forwardRef<
     className?: string;
     minRows?: number;
     maxHeight?: number;
-    onDragState?: (over: boolean) => void;
   }
->(function ComposerInput({ placeholder, className, minRows = 1, maxHeight = 260, onDragState }, ref) {
+>(function ComposerInput({ placeholder, className, minRows = 1, maxHeight = 260 }, ref) {
   const t = useT();
   const key = useDrafts((s) => s.active);
   const draft = useDrafts((s) => (s.active ? s.drafts[s.active] : undefined));
@@ -753,20 +752,6 @@ export const ComposerInput = forwardRef<
           }
           onKeyDown={onKeyDown}
           onPaste={onPaste}
-          onDragOver={(e: DragEvent) => {
-            if ([...e.dataTransfer.types].includes('Files')) {
-              e.preventDefault();
-              onDragState?.(true);
-            }
-          }}
-          onDragLeave={() => onDragState?.(false)}
-          onDrop={(e: DragEvent) => {
-            onDragState?.(false);
-            const files = [...e.dataTransfer.files];
-            if (!files.length || draft.sending) return;
-            e.preventDefault();
-            void importFiles(key, files);
-          }}
           className="relative block w-full resize-none bg-transparent leading-relaxed outline-none placeholder:text-muted-foreground"
         />
       </div>
