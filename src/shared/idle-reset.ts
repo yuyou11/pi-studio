@@ -41,8 +41,8 @@ export const idleMinutes = (value: unknown): number | undefined =>
 /**
  * The minutes before a context is rebuilt. The model's own value wins (0 = never rebuild for it). A
  * global 0 switches the rebuild off everywhere, so a single model is enabled by giving it a value.
- * Otherwise the lifetime the model catalog declares for its prompt cache applies, and the global
- * setting is the fallback for models that declare nothing.
+ * Otherwise the lifetime the model catalog declares (or the provider is known to use) applies, and
+ * the global setting is the fallback for models with no known lifetime.
  */
 export function idleResetMinutes(
   settings: Pick<Settings, 'idleResetMinutes' | 'idleResetModels'>,

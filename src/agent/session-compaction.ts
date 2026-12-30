@@ -35,9 +35,16 @@ export function dropContextAbove(manager: SessionManager): void {
     entry.type === 'custom_message' && entry.customType === HANDOFF_CUSTOM_TYPE;
   const newest = entries.filter((item) => isCard(item.sourceEntry)).at(-1)?.sourceEntry.id;
   for (const { sourceEntry } of entries) {
-    if (sourceEntry.type === 'message') manager.appendContextEdit(sourceEntry.id, null);
-    // An earlier card is dropped too, so only the newest one sits in the context.
-    else if (isCard(sourceEntry) && sourceEntry.id !== newest) manager.appendContextEdit(sourceEntry.id, null);
+    if (isCard(sourceEntry) && sourceEntry.id === newest) continue;
+    // pi only lets user/assistant/toolResult messages and custom messages be context-edited; system
+    // messages are not editable (and must stay: they carry the leading prompt and its sections).
+    const editable =
+      sourceEntry.type === 'custom_message' ||
+      (sourceEntry.type === 'message' &&
+        (sourceEntry.message.role === 'user' ||
+          sourceEntry.message.role === 'assistant' ||
+          sourceEntry.message.role === 'toolResult'));
+    if (editable) manager.appendContextEdit(sourceEntry.id, null);
   }
 }
 

@@ -1,6 +1,12 @@
 // desktop-kit's per-turn prompt sections: persona, the user's own profile, project context and output style.
 import { describe, expect, it } from 'vitest';
-import { applyTurnPrompt, TURN_SECTIONS, type PromptSectionTarget } from '../src/agent/turn-prompt';
+import {
+  applyTurnPrompt,
+  TURN_SECTION_NAMES,
+  TURN_SECTIONS,
+  turnPromptSections,
+  type PromptSectionTarget,
+} from '../src/agent/turn-prompt';
 import type { PersonaText } from '../src/shared/personas';
 import { userProfilePrompt } from '../src/shared/user-profile';
 
@@ -110,5 +116,29 @@ describe('applyTurnPrompt', () => {
     expect(prompt).toContain('# About the user');
     expect(prompt).toContain('not as a task');
     expect(prompt).toContain('Call me A-Li.');
+  });
+});
+
+describe('turnPromptSections', () => {
+  it('returns the wanted sections with the persona as its own section even when the card replaces identity', () => {
+    const sections = turnPromptSections({
+      persona: persona({ replaceIdentity: true, requirements: 'Lead with the conclusion.' }),
+      user: 'Call me A-Li.',
+      project: 'Project notes.',
+      style: null,
+      knowledge: null,
+    });
+    expect(sections[TURN_SECTIONS.persona]).toContain('A backend engineer.');
+    expect(sections[TURN_SECTIONS.personaSuffix]).toContain('Lead with the conclusion.');
+    expect(sections[TURN_SECTIONS.user]).toBe('Call me A-Li.');
+    expect(sections[TURN_SECTIONS.project]).toBe('Project notes.');
+    expect(sections[TURN_SECTIONS.style]).toBeUndefined();
+    expect(Object.keys(sections)).toEqual([
+      TURN_SECTIONS.persona,
+      TURN_SECTIONS.user,
+      TURN_SECTIONS.project,
+      TURN_SECTIONS.personaSuffix,
+    ]);
+    expect(TURN_SECTION_NAMES).toContain(TURN_SECTIONS.knowledge);
   });
 });

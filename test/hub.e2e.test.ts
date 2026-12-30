@@ -14,6 +14,7 @@ import { decodeUserContent } from '@shared/attachments';
 import { RENAME_SESSION_TOOL } from '@shared/desktop-activity';
 import { TODO_ENTRY_TYPE, TODO_TOOL, type Todo } from '@shared/todo-message';
 import { PERSONA_MANAGE_TOOL, SYSTEM_PERSONA_ID, personaAgentName } from '@shared/personas';
+import { PEER_HINTS_CUSTOM_TYPE } from '@shared/peer-hints';
 import {
   HOST_CHANNELS,
   MAX_SESSION_TITLE,
@@ -1859,7 +1860,7 @@ describe('code sessions', { timeout: 120_000 }, () => {
     }
   });
 
-  it('discovers current peers between model requests without adding their transcripts to the prompt', async () => {
+  it('discovers peers once per user turn and keeps the hint in history for later turns', async () => {
     const projectPath = makeProject('discovery');
     const demo = (dir: string) =>
       driver.hub.create({ kind: 'code', projectPath: dir, worktree: false, model: 'demo/demo-coder' });
@@ -1878,7 +1879,7 @@ describe('code sessions', { timeout: 120_000 }, () => {
     faux.setResponses([
       async ({ messages }) => {
         seen.push(JSON.stringify(messages));
-        // A starts work after B's first request; B should see it on the next request in the same turn.
+        // A starts work after B's hint was computed for the turn; later steps keep the same hint.
         await driver.run(source.id, 'Check the login redirect cache');
         await driver.run(source.id, opaque);
         return request('read', { path: 'src/utils/date.js' });
@@ -1903,16 +1904,33 @@ describe('code sessions', { timeout: 120_000 }, () => {
     });
     driver.hub.update(id, { autoUpdateMetadata: false });
     const { ui, tools } = await driver.run(id, 'Implement the login redirect', () => ({ value: 'Allow' }));
-    expect(seen[0]).not.toContain(source.id);
-    expect(seen[1]).toContain(source.id);
-    expect(seen[1]).toContain('Check the login redirect cache');
+    // No hint is written mid-turn from metadata that changed after the turn started.
+    expect(seen[0]).not.toContain('同项目的其他近期会话');
+    expect(seen[1]).not.toContain('同项目的其他近期会话');
+    expect(seen[2]).not.toContain('同项目的其他近期会话');
     expect(seen[1]).not.toContain(opaque);
     expect(seen[2]).toContain(opaque);
     expect(seen.join('')).not.toContain(outside.id);
     expect(seen.join('')).not.toContain(archived.id);
     expect(ui).toContainEqual(expect.objectContaining({ kind: 'permission', title: 'Use pidesk_send_message' }));
     expect(tools.find((e) => e.toolName === 'pidesk_send_message')).toMatchObject({ isError: false });
-    expect(JSON.stringify((await driver.hub.open(id)).messages)).not.toContain('同项目的其他近期会话');
+
+    // The next user turn recomputes the hint and appends it before that prompt.
+    faux.setResponses([
+      ({ messages }) => {
+        seen.push(JSON.stringify(messages));
+        return fauxAssistantMessage('Continuing.');
+      },
+    ]);
+    await driver.run(id, 'Recheck the login redirect');
+    expect(seen.at(-1)).toContain(source.id);
+    expect(seen.at(-1)).toContain('同项目的其他近期会话');
+    const opened = await driver.hub.open(id);
+    const hints = opened.messages.filter((m: any) => m.role === 'custom' && m.customType === PEER_HINTS_CUSTOM_TYPE);
+    expect(hints).toHaveLength(1);
+    expect((hints[0] as { display?: boolean } | undefined)?.display).toBe(false);
+    const visible = opened.messages.filter((m) => !(m.role === 'custom' && m.display === false));
+    expect(JSON.stringify(visible)).not.toContain('同项目的其他近期会话');
 
     const store = new Store(path.join(tmp, 'data'));
     const settings = store.get<Partial<Settings>>('settings', {});
@@ -1926,6 +1944,10 @@ describe('code sessions', { timeout: 120_000 }, () => {
       ]);
       await driver.run(id, 'Recheck the login redirect');
       expect(seen.at(-1)).not.toContain('同项目的其他近期会话');
+      const after = (await driver.hub.open(id)).messages.filter(
+        (m) => m.role === 'custom' && m.customType === PEER_HINTS_CUSTOM_TYPE,
+      );
+      expect(after).toHaveLength(1);
     } finally {
       store.set('settings', settings);
     }

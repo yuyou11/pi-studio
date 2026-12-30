@@ -2,6 +2,8 @@
 // would see and keeps the verbatim facts (requests, files, commands, errors, todos) without
 // sending anything to a model. The section names follow dsh-dcp's checkpoint format.
 import type { ContextCompressionSettings } from '@shared/context-compression';
+import { PEER_HINTS_CUSTOM_TYPE } from '@shared/peer-hints';
+import { PROMPT_UPDATE_CUSTOM_TYPE } from '@shared/prompt-update';
 import {
   createToolSignature,
   getFilePathsFromParameters,
@@ -427,6 +429,13 @@ export function extractFacts(
     }
 
     if (message.role !== 'user' && message.role !== 'custom') continue;
+    // Hidden app guidance (peer hints, prompt-section updates) is context, not a user request.
+    if (
+      message.role === 'custom' &&
+      (message.customType === PEER_HINTS_CUSTOM_TYPE || message.customType === PROMPT_UPDATE_CUSTOM_TYPE)
+    ) {
+      continue;
+    }
     const text = textOf(message);
     if (text.trim().length === 0) continue;
     // Hidden custom messages (goal/plan instructions, peer hints) are still model context and

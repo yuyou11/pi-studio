@@ -64,16 +64,46 @@ export interface HandoffInput {
 }
 
 /**
- * The lifetime the model catalog declares for its prompt cache, in minutes. pi-ai ships it per model
- * (`promptCache.short` / `.long`, in seconds) for the providers that document one; models without
- * it use the global setting instead. `PI_CACHE_RETENTION=long` selects the long tier, exactly as pi
- * does when it decides whether a cache entry is still warm.
+ * Prompt-cache lifetimes for routes whose model catalog declares none, measured from the app's
+ * request log. DeepSeek's API kept >97% prefix reuse after 10-14 hours idle (Alibaba Model Studio
+ * serves the same long-lived cache); the global fallback would rebuild those contexts prematurely.
  */
-export function declaredCacheMinutes(model: { promptCache?: { short?: number; long?: number } }): number | undefined {
+const DEEPSEEK_CACHE_MINUTES = 24 * 60;
+
+function providerCacheMinutes(model: { provider?: string; id?: string; baseUrl?: string }): number | undefined {
+  const id = (model.id ?? '').toLowerCase();
+  if (!id.startsWith('deepseek')) return undefined;
+  const provider = (model.provider ?? '').toLowerCase();
+  let host = '';
+  try {
+    host = model.baseUrl ? new URL(model.baseUrl).hostname : '';
+  } catch {
+    // A malformed base URL simply falls back to the provider name.
+  }
+  if (provider === 'deepseek' || host === 'api.deepseek.com' || host.endsWith('.maas.aliyuncs.com')) {
+    return DEEPSEEK_CACHE_MINUTES;
+  }
+  return undefined;
+}
+
+/**
+ * The lifetime the model catalog declares for its prompt cache, in minutes. pi-ai ships it per model
+ * (`promptCache.short` / `.long`, in seconds) for the providers that document one; routes we have
+ * measured but that declare nothing use the lifetimes above, and the rest use the global setting.
+ * `PI_CACHE_RETENTION=long` selects the long tier, exactly as pi does when it decides whether a
+ * cache entry is still warm.
+ */
+export function declaredCacheMinutes(model: {
+  provider?: string;
+  id?: string;
+  baseUrl?: string;
+  promptCache?: { short?: number; long?: number };
+}): number | undefined {
   const long = process.env[CACHE_RETENTION_ENV]?.trim().toLowerCase() === 'long';
   const cache = model.promptCache;
   const seconds = long ? (cache?.long ?? cache?.short) : (cache?.short ?? cache?.long);
-  return seconds && seconds > 0 ? seconds / 60 : undefined;
+  if (seconds && seconds > 0) return seconds / 60;
+  return providerCacheMinutes(model);
 }
 
 /**

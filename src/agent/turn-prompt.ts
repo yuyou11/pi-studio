@@ -16,6 +16,18 @@ export const TURN_SECTIONS = {
   personaTeam: 'persona_team',
 } as const;
 
+/** The sections this module owns, in reading order. */
+export const TURN_SECTION_NAMES: readonly string[] = [
+  TURN_SECTIONS.persona,
+  TURN_SECTIONS.user,
+  TURN_SECTIONS.project,
+  TURN_SECTIONS.style,
+  TURN_SECTIONS.knowledge,
+  TURN_SECTIONS.personaPolicy,
+  TURN_SECTIONS.personaTeam,
+  TURN_SECTIONS.personaSuffix,
+];
+
 /** The subset of pi's mutable prompt options this module touches. */
 export interface PromptSectionTarget {
   customPrompt?: string;
@@ -48,6 +60,10 @@ function setSection(target: PromptSectionTarget, name: string, text: string | nu
   else delete target.sections[name];
 }
 
+function putSection(sections: Record<string, string>, name: string, text: string | null | undefined) {
+  if (text?.trim()) sections[name] = escapeClosingTag(text, name);
+}
+
 /**
  * Apply this turn's contributions in reading order: persona, the user's profile, project context, output
  * style, then the persona's standing instructions. pi appends custom sections after its built-ins
@@ -72,4 +88,23 @@ export function applyTurnPrompt(target: PromptSectionTarget, extras: TurnPromptE
   setSection(target, TURN_SECTIONS.personaTeam, extras.personaTeam);
 
   if (persona?.suffix) target.sections[TURN_SECTIONS.personaSuffix] = persona.suffix;
+}
+
+/**
+ * The sections the session wants right now, with the persona as its own section. Used when the
+ * model route cannot take in-history system updates: the leading prompt keeps the values it was
+ * built with, and a later change is appended as one context message instead.
+ */
+export function turnPromptSections(extras: TurnPromptExtras): Record<string, string> {
+  const sections: Record<string, string> = {};
+  const persona = personaPromptParts(extras.persona);
+  if (persona?.prefix) sections[TURN_SECTIONS.persona] = persona.prefix;
+  putSection(sections, TURN_SECTIONS.user, extras.user);
+  putSection(sections, TURN_SECTIONS.project, extras.project);
+  putSection(sections, TURN_SECTIONS.style, extras.style);
+  putSection(sections, TURN_SECTIONS.knowledge, extras.knowledge);
+  putSection(sections, TURN_SECTIONS.personaPolicy, extras.personaPolicy);
+  putSection(sections, TURN_SECTIONS.personaTeam, extras.personaTeam);
+  if (persona?.suffix) sections[TURN_SECTIONS.personaSuffix] = persona.suffix;
+  return sections;
 }

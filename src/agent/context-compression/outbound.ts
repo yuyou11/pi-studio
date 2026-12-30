@@ -3,6 +3,7 @@
 // its transcript. Keeping the checkpoint stable between compressions is what keeps the
 // provider's prompt cache warm; rewriting it on every request would invalidate the cache.
 import type { ContextEvent } from '@earendil-works/pi-coding-agent';
+import { PROMPT_UPDATE_CUSTOM_TYPE } from '@shared/prompt-update';
 import { applyPruneReplacements, type StoredPrune, type ToolResultContent } from './pruner';
 import { estimateTextTokens, type CompressionMessage } from './summarizer';
 
@@ -38,6 +39,17 @@ export interface StoredCompressionState {
   omissions: MessageAnchor[];
   /** Anchor of the last message consumed by the summary, when `prefixCount` is non-zero. */
   prefixAnchor?: MessageAnchor;
+  /**
+   * The newest hidden prompt-section update the summary covered. It is re-sent right after the
+   * summary so instructions that changed on a route without in-history system updates do not
+   * revert to the values frozen in the leading system prompt.
+   */
+  promptUpdate?: StoredPromptUpdate;
+}
+
+export interface StoredPromptUpdate {
+  content: string;
+  timestamp?: number;
 }
 
 const IMAGE_TOKEN_ESTIMATE = 1200;
@@ -152,6 +164,24 @@ export function anchorMatches(anchor: MessageAnchor, message: CompressionMessage
 /** True for the hidden continuation marker; it must never reach the model. */
 export function isContinuationMarker(message: CompressionMessage): boolean {
   return message.role === 'custom' && message.customType === CONTEXT_CONTINUATION_TYPE;
+}
+
+/** True for a hidden message that restates the session's mutable prompt sections. */
+export function isPromptUpdateMessage(message: CompressionMessage): boolean {
+  return message.role === 'custom' && message.customType === PROMPT_UPDATE_CUSTOM_TYPE;
+}
+
+/** Text of a prompt-section update message, or undefined for any other message. */
+export function promptUpdateTextOf(message: CompressionMessage): string | undefined {
+  if (!isPromptUpdateMessage(message)) return undefined;
+  if (typeof message.content === 'string') return message.content || undefined;
+  if (!Array.isArray(message.content)) return undefined;
+  const text = message.content
+    .filter((block): block is { type?: string; text?: string } => typeof block === 'object' && block !== null)
+    .filter((block) => block.type === 'text' && typeof block.text === 'string')
+    .map((block) => block.text as string)
+    .join('\n');
+  return text || undefined;
 }
 
 /** Mirror pi's convertToLlm filter: what actually reaches the model from a session message list. */
@@ -301,6 +331,16 @@ export function normalizeStoredState(raw: unknown): StoredCompressionState | und
     summary = rawSummary;
     summaryTimestamp = raw.summaryTimestamp;
   }
+  const rawPromptUpdate = raw.promptUpdate;
+  let promptUpdate: StoredPromptUpdate | undefined;
+  if (isRecord(rawPromptUpdate) && typeof rawPromptUpdate.content === 'string' && rawPromptUpdate.content.length > 0) {
+    if (rawPromptUpdate.timestamp === undefined) {
+      promptUpdate = { content: rawPromptUpdate.content };
+    } else if (typeof rawPromptUpdate.timestamp === 'number' && Number.isFinite(rawPromptUpdate.timestamp)) {
+      promptUpdate = { content: rawPromptUpdate.content, timestamp: rawPromptUpdate.timestamp };
+    }
+  }
+  if (summary === undefined) promptUpdate = undefined;
   if (prunes.some((prune) => prune.index < prefixCount)) return undefined;
 
   return {
@@ -312,6 +352,7 @@ export function normalizeStoredState(raw: unknown): StoredCompressionState | und
     prunes: prunes.map((prune) => ({ index: prune.index, content: prune.content })),
     omissions: omissions.map((anchor) => ({ ...anchor })),
     ...(prefixAnchor ? { prefixAnchor } : {}),
+    ...(promptUpdate ? { promptUpdate } : {}),
   };
 }
 
@@ -350,5 +391,18 @@ export function renderOutboundMessages(
   };
   const tail = filteredBase.slice(state.prefixCount);
   const kept = applyPruneReplacements(tail, state.prunes, state.prefixCount);
-  return [summary, ...kept] as unknown as OutboundMessage[];
+  // A newer update already in the kept tail supersedes the carried one.
+  const carried =
+    state.promptUpdate && !tail.some(isPromptUpdateMessage)
+      ? [
+          {
+            role: 'custom',
+            customType: PROMPT_UPDATE_CUSTOM_TYPE,
+            display: false,
+            content: state.promptUpdate.content,
+            timestamp: state.promptUpdate.timestamp ?? 0,
+          },
+        ]
+      : [];
+  return [summary, ...carried, ...kept] as unknown as OutboundMessage[];
 }

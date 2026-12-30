@@ -5,6 +5,7 @@ import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { HANDOFF_CUSTOM_TYPE } from '../src/shared/idle-reset';
 import { dropContextAbove, omittedMessages } from '../src/agent/hub';
 import { displayProjection } from '../src/agent/session-compaction';
+import { declaredCacheMinutes } from '../src/agent/handoff';
 
 const user = (text: string) => ({ role: 'user' as const, content: text, timestamp: Date.now() });
 
@@ -44,6 +45,26 @@ describe('omittedMessages', () => {
     assert.equal(manager.buildSessionProjection().messages.length, 1);
   });
 
+  it('keeps system messages and drops the other model-visible entries above the card', () => {
+    const manager = SessionManager.inMemory(process.cwd());
+    manager.appendMessage({
+      role: 'system',
+      content: '',
+      sections: { preamble: 'base' },
+      timestamp: 0,
+    } as never);
+    manager.appendMessage(user('first'));
+    manager.appendCustomMessageEntry('pi-desktop-plan-mode', 'plan marker', false);
+    rebuild(manager);
+    const messages = manager.buildSessionProjection().messages;
+    assert.deepEqual(
+      messages.map((message) => message.role),
+      ['system', 'custom'],
+    );
+    assert.deepEqual((messages[0] as { sections?: unknown }).sections, { preamble: 'base' });
+    assert.deepEqual(texts(omittedMessages(manager)), ['first', 'plan marker']);
+  });
+
   it('scopes each card to its own segment after a second rebuild', () => {
     const manager = SessionManager.inMemory(process.cwd());
     manager.appendMessage(user('first'));
@@ -63,6 +84,46 @@ describe('omittedMessages', () => {
     rebuild(manager);
     const shown = omittedMessages(manager);
     assert.equal(shown.filter((m) => (m as { role?: string }).role === 'custom').length, 1);
+  });
+});
+
+describe('declaredCacheMinutes', () => {
+  it('uses the lifetime the model catalog declares', () => {
+    assert.equal(
+      declaredCacheMinutes({
+        provider: 'anthropic',
+        id: 'claude-sonnet-5',
+        promptCache: { short: 300, long: 3600 },
+      }),
+      5,
+    );
+  });
+
+  it('falls back to the measured lifetime for DeepSeek routes that declare none', () => {
+    assert.equal(
+      declaredCacheMinutes({ provider: 'deepseek', id: 'deepseek-flash', baseUrl: 'https://api.deepseek.com' }),
+      24 * 60,
+    );
+    assert.equal(
+      declaredCacheMinutes({
+        provider: 'alibaba-token-cn',
+        id: 'deepseek-v4.1-flash-1214',
+        baseUrl: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+      }),
+      24 * 60,
+    );
+  });
+
+  it('leaves other providers and models to the global setting', () => {
+    assert.equal(declaredCacheMinutes({ provider: 'opencode-go', id: 'deepseek-v4.1-flash' }), undefined);
+    assert.equal(
+      declaredCacheMinutes({
+        provider: 'alibaba-token-cn',
+        id: 'qwen3.7-max',
+        baseUrl: 'https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+      }),
+      undefined,
+    );
   });
 });
 

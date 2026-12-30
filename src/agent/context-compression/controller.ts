@@ -19,7 +19,6 @@ import type {
 import type { ContextCompressionMarker, ContextCompressionSettings } from '@shared/context-compression';
 import { CONTEXT_COMPRESSION_MARKER_TYPE, resolveCompressionLanguage } from '@shared/context-compression';
 import { activeLocale, tr } from '@shared/i18n/runtime';
-import { PEER_HINTS_CUSTOM_TYPE } from '@shared/peer-hints';
 import { collectPruneReplacements, type StoredPrune } from './pruner';
 import { summarizeDeterministically, type CompressionMessage, type ResolvedCompressionConfig } from './summarizer';
 import {
@@ -32,12 +31,14 @@ import {
   filterOmittedMessages,
   findCutIndex,
   isModelContextMessage,
+  isPromptUpdateMessage,
   messagesTokens,
   normalizeStoredState,
+  promptUpdateTextOf,
   renderOutboundMessages,
   stateMatchesBase,
-  type OutboundMessage,
   type StoredCompressionState,
+  type StoredPromptUpdate,
 } from './outbound';
 
 /** dsh-dcp's recency gate for model switches. */
@@ -83,22 +84,15 @@ function modelKey(model?: { provider?: string; id?: string }): string | undefine
   return model?.provider && model.id ? `${model.provider}/${model.id}` : undefined;
 }
 
-function isPeerHintMessage(message: CompressionMessage): boolean {
-  return message.role === 'custom' && message.customType === PEER_HINTS_CUSTOM_TYPE;
-}
-
-/** Reapply per-request peer hints in their original place, after the compression transform. */
-function insertPeerHints(messages: OutboundMessage[], hints: CompressionMessage[]): OutboundMessage[] {
-  if (hints.length === 0) return messages;
-  let lastUser = -1;
+/** The newest prompt-section update in the base, with its index. */
+function lastPromptUpdate(
+  messages: readonly CompressionMessage[],
+): { index: number; message: CompressionMessage } | undefined {
   for (let index = messages.length - 1; index >= 0; index -= 1) {
-    if (messages[index].role === 'user') {
-      lastUser = index;
-      break;
-    }
+    const message = messages[index]!;
+    if (isPromptUpdateMessage(message)) return { index, message };
   }
-  if (lastUser < 0) return messages;
-  return [...messages.slice(0, lastUser), ...(hints as unknown as OutboundMessage[]), ...messages.slice(lastUser)];
+  return undefined;
 }
 
 export class OutboundCompressionController implements ContextCompressionHandle {
@@ -111,6 +105,7 @@ export class OutboundCompressionController implements ContextCompressionHandle {
   private overflowContinue = false;
   private overflowRecoveryAttempted = false;
   private stopWarming = false;
+  private pendingModelSwitch = false;
 
   constructor(private readonly deps: OutboundCompressionDeps) {}
 
@@ -121,7 +116,7 @@ export class OutboundCompressionController implements ContextCompressionHandle {
 
   private baseFromProjection(ctx: ExtensionContext): CompressionMessage[] {
     const messages = ctx.sessionManager.buildSessionProjection().messages as unknown as CompressionMessage[];
-    return messages.filter((message) => isModelContextMessage(message) && !isPeerHintMessage(message));
+    return messages.filter((message) => isModelContextMessage(message));
   }
 
   private currentBranchEntry(ctx: ExtensionContext): { index: number; entry: SessionEntry } | undefined {
@@ -208,6 +203,7 @@ export class OutboundCompressionController implements ContextCompressionHandle {
     this.overflowContinue = false;
     this.overflowRecoveryAttempted = false;
     this.stopWarming = false;
+    this.pendingModelSwitch = false;
   }
 
   onSessionTree(ctx: ExtensionContext): void {
@@ -220,6 +216,7 @@ export class OutboundCompressionController implements ContextCompressionHandle {
     this.overflowContinue = false;
     this.overflowRecoveryAttempted = false;
     this.stopWarming = false;
+    this.pendingModelSwitch = false;
   }
 
   onSessionShutdown(): void {
@@ -233,6 +230,27 @@ export class OutboundCompressionController implements ContextCompressionHandle {
   onAgentSettled(ctx: ExtensionContext): void {
     this.lastCtx = ctx;
     this.overflowContinue = false;
+    const cfg = this.resolvedConfig();
+    const roundDue = cfg.auto && cfg.roundInterval > 0 && this.rounds >= cfg.roundInterval;
+    const switchDue = cfg.auto && this.pendingModelSwitch;
+    this.pendingModelSwitch = false;
+    const reason: CompressionReason | undefined = roundDue ? 'round' : switchDue ? 'model-switch' : undefined;
+    if (!reason) return;
+    const rawBase = this.baseFromProjection(ctx);
+    const { state, filteredBase } = this.resolveBase(ctx, rawBase);
+    const usage = ctx.getContextUsage();
+    const plan = this.planCompression(
+      filteredBase,
+      state,
+      reason,
+      cfg,
+      usage,
+      usage?.contextWindow ?? ctx.model?.contextWindow ?? 0,
+    );
+    if (plan.changed && plan.state) this.writeState(plan.state);
+    if (plan.marker) this.recordMarker(plan.marker);
+    if (plan.changed) this.stopWarming = true;
+    this.rounds = 0;
   }
 
   onCacheWarmingDecision(): CacheWarmingDecisionEventResult | undefined {
@@ -255,6 +273,7 @@ export class OutboundCompressionController implements ContextCompressionHandle {
     if (plan.state) this.writeState(plan.state);
     if (plan.marker) this.recordMarker(plan.marker);
     this.rounds = 0;
+    this.pendingModelSwitch = false;
     this.stopWarming = this.stopWarming || plan.changed;
     const afterOutbound = renderOutboundMessages(filteredBase, this.state);
     const afterMessages = messagesTokens(afterOutbound as unknown as CompressionMessage[], cfg.tokenEstimate);
@@ -284,11 +303,9 @@ export class OutboundCompressionController implements ContextCompressionHandle {
     this.stopWarming = false;
     this.overflowContinue = false;
     const cfg = this.resolvedConfig();
-    const eventBase = (event.messages as unknown as CompressionMessage[]).filter((message) =>
+    const rawBase = (event.messages as unknown as CompressionMessage[]).filter((message) =>
       isModelContextMessage(message),
     );
-    const peerHints = eventBase.filter(isPeerHintMessage);
-    const rawBase = eventBase.filter((message) => !isPeerHintMessage(message));
     const { state, filteredBase } = this.resolveBase(ctx, rawBase);
     const usage = ctx.getContextUsage();
     let reason: CompressionReason | undefined;
@@ -306,7 +323,8 @@ export class OutboundCompressionController implements ContextCompressionHandle {
         if (mode === 'notice') {
           ctx.ui.notify(tr('ag.contextCompression.modelSwitchNotice', { from: fromModel, to: currentModel }));
         } else if (mode === 'auto') {
-          reason = 'model-switch';
+          // dsh-dcp waits for the agent's idle boundary before rewriting the context for a switch.
+          this.pendingModelSwitch = true;
         }
       }
     }
@@ -314,9 +332,7 @@ export class OutboundCompressionController implements ContextCompressionHandle {
     if (this.overflowRetryPending) {
       reason = 'overflow';
     } else if (!reason && cfg.auto) {
-      if (cfg.roundInterval > 0 && this.rounds >= cfg.roundInterval) reason = 'round';
       if (
-        !reason &&
         usage &&
         usage.tokens !== null &&
         usage.contextWindow > 0 &&
@@ -339,14 +355,13 @@ export class OutboundCompressionController implements ContextCompressionHandle {
       );
       if (plan.changed && plan.state) this.writeState(plan.state);
       if (plan.marker) this.recordMarker(plan.marker);
-      if (reason === 'round' || reason === 'manual' || plan.changed) {
-        this.rounds = 0;
-      }
+      if (plan.changed) this.pendingModelSwitch = false;
+      if (reason === 'manual' || plan.changed) this.rounds = 0;
     }
 
     this.lastModelUsed = currentModel ?? this.lastModelUsed;
     const rendered = renderOutboundMessages(filteredBase, this.state);
-    return { messages: peerHints.length > 0 ? insertPeerHints(rendered, peerHints) : rendered };
+    return { messages: rendered };
   }
 
   private isUsageFresh(base: CompressionMessage[], state: StoredCompressionState | undefined): boolean {
@@ -436,6 +451,7 @@ export class OutboundCompressionController implements ContextCompressionHandle {
         assistantCount: assistantCountOf(filteredBase),
         prunes: nextPrunes.filter((prune) => prune.index >= cut),
         prefixAnchor: anchorOf(filteredBase[cut - 1]),
+        promptUpdate: this.carriedPromptUpdate(filteredBase, cut, previous),
       };
       return {
         state: nextState,
@@ -484,6 +500,25 @@ export class OutboundCompressionController implements ContextCompressionHandle {
     );
   }
 
+  /**
+   * The prompt-section update that must survive this compression. A newer update in the kept
+   * tail already supersedes the previous one; otherwise the newest update the summary covered is
+   * carried, and when the base holds none the previous carry remains in force.
+   */
+  private carriedPromptUpdate(
+    base: readonly CompressionMessage[],
+    cut: number,
+    previous: StoredCompressionState | undefined,
+  ): StoredPromptUpdate | undefined {
+    const latest = lastPromptUpdate(base);
+    if (!latest) return previous?.promptUpdate;
+    if (latest.index >= cut) return undefined;
+    const content = promptUpdateTextOf(latest.message);
+    if (!content) return previous?.promptUpdate;
+    const timestamp = typeof latest.message.timestamp === 'number' ? latest.message.timestamp : undefined;
+    return timestamp === undefined ? { content } : { content, timestamp };
+  }
+
   /** The marker for a pass that only pruned old tool output. */
   private pruneMarker(
     oldPrunes: StoredPrune[],
@@ -528,8 +563,8 @@ export class OutboundCompressionController implements ContextCompressionHandle {
           : false;
     if (!retryable) return undefined;
 
-    const base = (event.context.contextMessages as unknown as CompressionMessage[]).filter(
-      (item) => isModelContextMessage(item) && !isPeerHintMessage(item),
+    const base = (event.context.contextMessages as unknown as CompressionMessage[]).filter((item) =>
+      isModelContextMessage(item),
     );
     const prior = this.state;
     const compressed = message as unknown as CompressionMessage;

@@ -3,13 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { HostEvent } from '@shared/protocol';
+import { PROMPT_UPDATE_CUSTOM_TYPE } from '@shared/prompt-update';
 import { SessionHub } from '../src/agent/hub';
 
 /**
- * The prompt side of the feature: a knowledge base attached to a conversation
- * must put the knowledge tool instructions into that session's system prompt,
- * and detaching it must withdraw them again. Runs the real hub with the offline
- * demo model, so this asserts what the model actually receives.
+ * The prompt side of the feature: a knowledge base attached to a conversation must put the
+ * knowledge tool instructions into the model-visible instructions, and detaching it must
+ * withdraw them again. Runs the real hub with the offline demo model, so this asserts what the
+ * model actually receives.
  */
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-kb-prompt-'));
@@ -47,13 +48,21 @@ function systemPromptOf(id: string): string {
   const session = live.runtime.session;
   let text = session.systemPrompt ?? '';
   const sections: Record<string, string | null> = {};
+  let latestUpdate = '';
   for (const message of session.messages ?? []) {
+    if (message.role === 'custom' && message.customType === PROMPT_UPDATE_CUSTOM_TYPE) {
+      if (typeof message.content === 'string' && message.content) latestUpdate = message.content;
+      continue;
+    }
     if (message.role !== 'system') continue;
     if (typeof message.content === 'string') text += `\n${message.content}`;
     else if (Array.isArray(message.content)) text += `\n${JSON.stringify(message.content)}`;
     if (message.sections) Object.assign(sections, message.sections);
   }
   for (const [name, value] of Object.entries(sections)) if (value) text += `\n<${name}>\n${value}\n</${name}>`;
+  // On a route without in-history system updates, the newest appended update carries the current
+  // values of the sections; it replaces the frozen values for those names.
+  if (latestUpdate) text += `\n${latestUpdate}`;
   return text;
 }
 

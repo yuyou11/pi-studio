@@ -23,10 +23,12 @@ import {
   type ExtensionContext,
   type ExtensionFactory,
 } from '@earendil-works/pi-coding-agent';
+import { getCurrentSystemMessage } from '@earendil-works/pi-ai';
 import { BrowserTaskCommand, type BrowserTaskReply } from '@shared/browser-task';
 import { READ_SESSION_TOOL, RENAME_SESSION_TOOL } from '@shared/desktop-activity';
 import { SEND_MESSAGE_TOOL } from '@shared/peer-message';
 import { PEER_HINTS_CUSTOM_TYPE } from '@shared/peer-hints';
+import { PROMPT_UPDATE_CUSTOM_TYPE } from '@shared/prompt-update';
 import type { PresentedFile } from '@shared/presented';
 import { TODO_ENTRY_TYPE, TODO_STATUSES, TODO_TOOL } from '@shared/todo-message';
 import { KB_DELETE_TOOL, KB_LIST_TOOL, KB_SEARCH_TOOL, KB_WRITE_TOOL } from '@shared/knowledge';
@@ -52,6 +54,7 @@ import {
   READ_ONLY_TOOLS,
   EDIT_TOOLS,
   SHELL_TOOL_NAMES,
+  READ_PATH_TOOL_NAMES,
   PATH_TOOL_NAMES,
   overlapsProtected,
   commandPathTargets,
@@ -65,7 +68,7 @@ import { registerPersonaTool, type PersonaManageHost } from './persona-tools';
 
 export { SHELL_TOOL_NAMES, isRiskyCommand, isPrAutomationCommand, isReadOnlyCommand, commandKey };
 import type { ReviewDecision } from './auto-review';
-import { applyTurnPrompt } from './turn-prompt';
+import { applyTurnPrompt, TURN_SECTION_NAMES, turnPromptSections } from './turn-prompt';
 import { PERSONA_MANAGE_TOOL, SYSTEM_PERSONA_ID, personaAgentName, type PersonaCard } from '@shared/personas';
 import { tr } from '@shared/i18n/runtime';
 import { ENGINE_INFO, SEARCH_FRESHNESS, WEB_LIMITS } from '@shared/web-search';
@@ -165,6 +168,8 @@ export interface KitHost {
   peers?: {
     list(scope: SessionScope, query: string): PeerSession[];
     hints?(task: string): string | undefined;
+    /** False hides the hints already written into the session as well as suppressing new ones. */
+    enabled?(): boolean;
     read(id: string, limit: number): { title: string; lines: { role: string; text: string }[] };
     send(id: string, text: string): Promise<'delivered' | 'queued'>;
   };
@@ -268,6 +273,84 @@ const DENIED = 'The user denied this tool call. Ask how they want to proceed.';
 /** Characters of a subagent report returned to the calling model before it is clipped. */
 const TASK_REPORT_MAX_CHARS = 50_000;
 
+/** The slice of a projected message these prompt helpers read. */
+interface ProjectedMessage {
+  role?: string;
+  customType?: string;
+  content?: unknown;
+  details?: unknown;
+}
+
+/** The messages the model currently sees, or undefined when the context has no session manager. */
+function projectedMessagesOf(ctx: ExtensionContext | undefined): readonly ProjectedMessage[] | undefined {
+  try {
+    const messages = ctx?.sessionManager?.buildSessionProjection?.().messages;
+    return messages ? (messages as unknown as readonly ProjectedMessage[]) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function customContentText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((block): block is { type?: string; text?: string } => typeof block === 'object' && block !== null)
+    .filter((block) => block.type === 'text' && typeof block.text === 'string')
+    .map((block) => block.text as string)
+    .join('\n');
+}
+
+/** The content of the newest message of one custom type still in the model's context. */
+function lastCustomContent(messages: readonly ProjectedMessage[] | undefined, customType: string): string | undefined {
+  if (!messages) return undefined;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]!;
+    if (message.role === 'custom' && message.customType === customType) return customContentText(message.content);
+  }
+  return undefined;
+}
+
+/** Only the sections this module owns, in their stable order. */
+function ownSections(sections: Record<string, string> | undefined): Record<string, string> {
+  const own: Record<string, string> = {};
+  for (const name of TURN_SECTION_NAMES) {
+    const value = sections?.[name];
+    if (typeof value === 'string' && value.trim()) own[name] = value;
+  }
+  return own;
+}
+
+/** The full section set the newest appended update told the model, if one is still in context. */
+function lastPromptUpdate(messages: readonly ProjectedMessage[] | undefined): Record<string, string> | undefined {
+  if (!messages) return undefined;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]!;
+    if (message.role !== 'custom' || message.customType !== PROMPT_UPDATE_CUSTOM_TYPE) continue;
+    return ownSections((message.details as { sections?: Record<string, string> } | undefined)?.sections);
+  }
+  return undefined;
+}
+
+const sameOwnSections = (left: Record<string, string>, right: Record<string, string>): boolean =>
+  TURN_SECTION_NAMES.every((name) => left[name] === right[name]);
+
+/** The message that restates the sections after they change, matching pi's own update framing. */
+function promptUpdateText(previous: Record<string, string>, desired: Record<string, string>): string | undefined {
+  if (sameOwnSections(previous, desired)) return undefined;
+  const parts: string[] = [];
+  for (const name of TURN_SECTION_NAMES) {
+    if (desired[name] === undefined && previous[name] !== undefined) {
+      parts.push(`Removed system prompt section "${name}".`);
+    }
+  }
+  for (const name of TURN_SECTION_NAMES) {
+    const value = desired[name];
+    if (value !== undefined) parts.push(`Updated system prompt section "${name}":\n\n${value}`);
+  }
+  return parts.length > 0 ? tr('ag.turnPromptUpdate', { sections: parts.join('\n\n') }) : undefined;
+}
+
 /** A `workdir` the model asked for: resolved against the session folder, and refused when it is not a folder. */
 
 export function createDesktopKit(host: KitHost): ExtensionFactory {
@@ -312,14 +395,18 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
         return { block: true, reason: tr('ag.chatReadOnly') };
       const mode = parentPermissions?.mode ?? state.mode;
       const input = event.input as Record<string, unknown>;
+      const isShell = SHELL_TOOL_NAMES.has(name);
+      const command = isShell ? String(input.command ?? '') : '';
+      const readOnlyCommand = isShell && isReadOnlyCommand(command);
       const protectedPaths = host.protectedPaths ?? [];
       if (protectedPaths.length) {
         const blocked = { block: true, reason: tr('ag.knowledgePathBlocked') };
-        if (PATH_TOOL_NAMES.has(name)) {
+        // Protected folders (the knowledge bases) may be read and copied out, but never changed here:
+        // changes go through their own tools, which handle approval and indexing.
+        if (PATH_TOOL_NAMES.has(name) && !READ_PATH_TOOL_NAMES.has(name)) {
           const target = resolve(ctx.cwd, typeof input.path === 'string' && input.path.trim() ? input.path : '.');
           if (overlapsProtected(target, protectedPaths)) return blocked;
-        } else if (SHELL_TOOL_NAMES.has(name)) {
-          const command = String(input.command ?? '');
+        } else if (isShell && !readOnlyCommand) {
           const workdir =
             typeof input.workdir === 'string' && input.workdir.trim() ? resolve(ctx.cwd, input.workdir) : undefined;
           // A shared shell may have been moved by an earlier `cd`; relative paths resolve from there.
@@ -352,9 +439,6 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
 
       const readOnlyTool = READ_ONLY_TOOLS.has(name);
       const isEdit = EDIT_TOOLS.has(name);
-      const isShell = SHELL_TOOL_NAMES.has(name);
-      const command = isShell ? String(input.command ?? '') : '';
-      const readOnlyCommand = isShell && isReadOnlyCommand(command);
       // PR watcher git/forge steps are explicitly authorized by the PR bar, even in plan mode.
       const prAutomation = !parentPermissions && isShell && host.prAutomation?.() && isPrAutomationCommand(command);
       // MCP and other extension tools: trust their annotations.
@@ -464,7 +548,7 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
       return reviewThenAsk(`Use ${name}`, `tool:${name}`);
     });
 
-    pi.on('before_agent_start', async (event) => {
+    pi.on('before_agent_start', async (event, ctx) => {
       const style = state.outputStyle;
       const planMessage =
         state.mode === 'plan' && setMode
@@ -507,9 +591,7 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
               .join('\n\n'),
           })
         : null;
-      // Named sections, not one appended blob: pi keeps them separate in the transcript, diffs only
-      // what changed, and withdraws the persona when its card is cleared or deleted.
-      applyTurnPrompt(event.systemPromptOptions, {
+      const turnPrompt = {
         persona: card,
         user: host.user?.text() ?? null,
         project: host.project?.context() ?? null,
@@ -517,7 +599,52 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
         knowledge: host.knowledge?.prompt() ?? null,
         personaPolicy: systemPersona ? null : tr('ag.personaRedirect'),
         personaTeam,
-      });
+      };
+      const messages = projectedMessagesOf(ctx);
+      const compat = ctx?.model?.compat as { supportsMidConvoSystemMessages?: boolean } | undefined;
+      if (compat?.supportsMidConvoSystemMessages === true || ctx?.model === undefined || messages === undefined) {
+        // Named sections, not one appended blob: pi keeps them separate in the transcript, diffs only
+        // what changed, and withdraws the persona when its card is cleared or deleted.
+        applyTurnPrompt(event.systemPromptOptions, turnPrompt);
+      } else {
+        // pi-ai folds in-history system updates into the leading system prompt on this route, which
+        // rewrites the cached prefix from token 0 whenever a section changes. Keep the sections the
+        // model already has and append the new values as a hidden message instead.
+        const desired = turnPromptSections(turnPrompt);
+        const current = getCurrentSystemMessage(messages as never);
+        const head = ownSections(current?.sections as Record<string, string> | undefined);
+        for (const name of TURN_SECTION_NAMES) {
+          const value = current ? head[name] : desired[name];
+          if (value !== undefined) event.systemPromptOptions.sections[name] = value;
+          else delete event.systemPromptOptions.sections[name];
+        }
+        if (current) {
+          const text = promptUpdateText(lastPromptUpdate(messages) ?? head, desired);
+          if (text) {
+            pi.sendMessage(
+              {
+                customType: PROMPT_UPDATE_CUSTOM_TYPE,
+                content: text,
+                display: false,
+                details: { sections: desired },
+              },
+              { triggerTurn: false },
+            );
+          }
+        }
+      }
+      if (peers?.hints && event.messageType === 'user') {
+        const task = requestText([{ type: 'text', text: event.prompt }]);
+        if (task) {
+          const hints = peers.hints(task);
+          if (hints && lastCustomContent(messages, PEER_HINTS_CUSTOM_TYPE) !== hints) {
+            pi.sendMessage(
+              { customType: PEER_HINTS_CUSTOM_TYPE, content: hints, display: false },
+              { triggerTurn: false },
+            );
+          }
+        }
+      }
       return planMessage ? { message: planMessage } : undefined;
     });
 
@@ -1020,30 +1147,17 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
     // ---------------------------------------------------------------- other sessions of the project
     const peers = host.peers;
     if (peers) {
-      // The snapshot is rebuilt for each model request, including steps in a long turn.
-      // It is never written into history or inserted between a tool call and its result.
-      pi.on('context', ({ messages }) => {
-        const index = messages.findLastIndex((m) => m.role === 'user');
-        const message = messages[index];
-        if (!peers.hints || message?.role !== 'user') return;
-        const task = requestText(message.content);
-        if (!task) return;
-        const hints = peers.hints(task);
-        if (!hints) return;
-        return {
-          messages: [
-            ...messages.slice(0, index),
-            {
-              role: 'custom',
-              customType: PEER_HINTS_CUSTOM_TYPE,
-              display: false,
-              content: hints,
-              timestamp: message.timestamp,
-            },
-            ...messages.slice(index),
-          ],
-        };
-      });
+      // Hints are written into history once per user turn, before its prompt. Turning the feature
+      // off also hides the hints already written, so a refreshed prefix does not keep them.
+      if (peers.enabled) {
+        pi.on('context', ({ messages }) => {
+          if (peers.enabled!()) return;
+          const filtered = messages.filter(
+            (message) => !(message.role === 'custom' && message.customType === PEER_HINTS_CUSTOM_TYPE),
+          );
+          if (filtered.length !== messages.length) return { messages: filtered };
+        });
+      }
       pi.registerTool({
         name: 'pidesk_list_sessions',
         label: 'Sessions',

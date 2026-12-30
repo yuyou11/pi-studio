@@ -338,4 +338,8 @@ export const agent = defineMessages({
     en: 'Nothing new to compress in the model context.',
     zh: '模型上下文中没有新的可压缩内容。',
   },
+  'ag.turnPromptUpdate': {
+    en: '# Session instructions\nThese are the current values of the session-specific prompt sections. They replace any earlier instructions for the same sections, and a removed section no longer applies.\n\n{sections}',
+    zh: '# 会话指令\n以下是当前会话专属提示词段落的取值，替换之前同名段落的指令；标为移除的段落不再生效。\n\n{sections}',
+  },
 });

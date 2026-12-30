@@ -309,8 +309,8 @@ export const settings = defineMessages({
   },
   'settings.idleReset.global': { en: 'Idle for', zh: '空闲' },
   'settings.idleReset.global.hint': {
-    en: '0 turns it off. Models that declare a shorter cache lifetime use that instead.',
-    zh: '0 表示关闭。声明了更短缓存时长的模型按自己的来。',
+    en: '0 turns it off. A model’s own cache lifetime, declared in the catalog or known for its provider, takes precedence.',
+    zh: '0 表示关闭。模型目录声明或提供方已知的缓存寿命优先于这里的值。',
   },
   'settings.idleReset.models': { en: 'Per-model', zh: '按模型' },
   'settings.idleReset.model.hint': { en: '0 turns it off for this model only.', zh: '0 只关闭这个模型。' },

@@ -15,6 +15,7 @@ import { tr } from '../src/shared/i18n/runtime';
 import { PLAN_CHOICES, type UiResponse } from '../src/shared/protocol';
 import { PERSONA_MANAGE_TOOL, personaAgentName, systemPersona, type PersonaCard } from '../src/shared/personas';
 import { TURN_SECTIONS } from '../src/agent/turn-prompt';
+import { PROMPT_UPDATE_CUSTOM_TYPE } from '../src/shared/prompt-update';
 
 type Review = NonNullable<KitHost['review']>;
 type ToolInfo = ReturnType<ExtensionAPI['getAllTools']>[number];
@@ -25,7 +26,15 @@ function load(
     response = { value: 'Allow' },
     tools = [],
     activeTools: initialActiveTools = [],
-  }: { response?: UiResponse; tools?: Pick<ToolInfo, 'name' | 'annotations'>[]; activeTools?: string[] } = {},
+    model,
+    sessionManager,
+  }: {
+    response?: UiResponse;
+    tools?: Pick<ToolInfo, 'name' | 'annotations'>[];
+    activeTools?: string[];
+    model?: { provider: string; id: string; compat?: { supportsMidConvoSystemMessages?: boolean } };
+    sessionManager?: unknown;
+  } = {},
 ) {
   const handlers = new Map<string, (...args: any[]) => any>();
   const registered = new Map<string, ToolDefinition>();
@@ -57,7 +66,12 @@ function load(
     },
     ...overrides,
   })(pi as any);
-  const ctx = { cwd: overrides.cwd ?? process.cwd(), signal: undefined } as Parameters<ToolDefinition['execute']>[4];
+  const ctx = {
+    cwd: overrides.cwd ?? process.cwd(),
+    signal: undefined,
+    ...(model ? { model } : {}),
+    ...(sessionManager ? { sessionManager } : {}),
+  } as Parameters<ToolDefinition['execute']>[4];
   return {
     state,
     requests,
@@ -714,6 +728,54 @@ describe('Persona management injection', () => {
   });
 });
 
+describe('Prompt updates on routes without in-history system updates', () => {
+  it('freezes the leading sections and appends a hidden update when one changes', async () => {
+    let userText = 'Call me A-Li.';
+    const projection = { messages: [] as Array<Record<string, unknown>> };
+    const loaded = load(
+      {
+        state: { mode: 'auto', profile: 'code', outputStyle: 'default', allowed: new Set() },
+        user: { text: () => userText },
+      },
+      {
+        model: { provider: 'p', id: 'm', compat: {} },
+        sessionManager: { buildSessionProjection: () => projection },
+      },
+    );
+    const first = await loaded.beforeStart({ sections: {}, selectedTools: [] });
+    expect(first.sections[TURN_SECTIONS.user]).toBe('Call me A-Li.');
+    expect(loaded.sendMessage).not.toHaveBeenCalled();
+
+    projection.messages.push({
+      role: 'system',
+      content: '',
+      sections: { ...first.sections },
+      timestamp: 0,
+    });
+    userText = 'Call me B.';
+    const second = await loaded.beforeStart({ sections: {}, selectedTools: [] });
+    expect(second.sections[TURN_SECTIONS.user]).toBe('Call me A-Li.');
+    expect(loaded.sendMessage).toHaveBeenCalledTimes(1);
+    const [message, options] = loaded.sendMessage.mock.calls[0]!;
+    expect(message).toMatchObject({ customType: PROMPT_UPDATE_CUSTOM_TYPE, display: false });
+    expect(String(message.content)).toContain('Call me B.');
+    expect(message.details).toEqual({ sections: expect.objectContaining({ user_profile: 'Call me B.' }) });
+    expect(options).toEqual({ triggerTurn: false });
+
+    projection.messages.push({
+      role: 'custom',
+      customType: PROMPT_UPDATE_CUSTOM_TYPE,
+      content: message.content,
+      display: false,
+      details: message.details,
+      timestamp: 1,
+    });
+    const third = await loaded.beforeStart({ sections: {}, selectedTools: [] });
+    expect(third.sections[TURN_SECTIONS.user]).toBe('Call me A-Li.');
+    expect(loaded.sendMessage).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('Chat sessions', () => {
   it('refuses every tool that could change the computer, even in bypass mode', async () => {
     const kit = load({ state: { mode: 'bypass', profile: 'chat', outputStyle: 'default', allowed: new Set() } });
@@ -894,44 +956,65 @@ describe('Knowledge-base path gate', () => {
     });
   const blocked = () => ({ block: true, reason: tr('ag.knowledgePathBlocked') });
 
-  it('blocks direct file tools before review or approval', async () => {
-    const review = vi.fn<Review>(async () => ({ risk: 'low', verdict: 'allow' }));
-    const kit = guarded({ review });
-    const calls: [string, Record<string, unknown>][] = [
+  it('lets read-only file tools read the managed folder but still blocks edit and write', async () => {
+    const kit = guarded();
+    const reads: [string, Record<string, unknown>][] = [
       ['read', { path: doc }],
       ['grep', { pattern: 'managed', path: doc }],
       ['find', { pattern: '*.md', path: knowledge }],
       ['ls', { path: knowledge }],
+    ];
+    for (const [tool, input] of reads) await expect(kit.call(input, tool)).resolves.toBeUndefined();
+    const writes: [string, Record<string, unknown>][] = [
       ['edit', { path: doc, edits: [] }],
       ['write', { path: doc, content: 'changed' }],
+      ['write', { path: resolve(raw, 'new.md'), content: 'new' }],
     ];
-    for (const [tool, input] of calls) await expect(kit.call(input, tool)).resolves.toEqual(blocked());
+    for (const [tool, input] of writes) await expect(kit.call(input, tool)).resolves.toEqual(blocked());
     expect(kit.requests).toHaveLength(0);
-    expect(review).not.toHaveBeenCalled();
   });
 
-  it('blocks a search rooted above the managed folder so it cannot walk into it', async () => {
+  it('lets a search rooted above the managed folder walk into it for reading', async () => {
     const kit = guarded();
-    await expect(kit.call({ pattern: 'managed', path: root }, 'grep')).resolves.toEqual(blocked());
-    await expect(kit.call({ pattern: '*', path: root }, 'find')).resolves.toEqual(blocked());
+    await expect(kit.call({ pattern: 'managed', path: root }, 'grep')).resolves.toBeUndefined();
+    await expect(kit.call({ pattern: '*', path: root }, 'find')).resolves.toBeUndefined();
   });
 
-  it('blocks shell commands and workdirs that reach the managed folder', async () => {
+  it('allows read-only shell commands that read the managed folder', async () => {
     const kit = guarded();
-    await expect(kit.call({ command: `cat ${doc}` })).resolves.toEqual(blocked());
-    await expect(kit.call({ command: `rg managed ${knowledge}` })).resolves.toEqual(blocked());
-    await expect(kit.call({ command: 'ls', workdir: knowledge })).resolves.toEqual(blocked());
-    await expect(kit.call({ command: `cat ${doc}` }, 'pidesk_bg_shell')).resolves.toEqual(blocked());
+    await expect(kit.call({ command: `cat ${doc}` })).resolves.toBeUndefined();
+    await expect(kit.call({ command: `rg managed ${knowledge}` })).resolves.toBeUndefined();
+    await expect(kit.call({ command: 'ls', workdir: knowledge })).resolves.toBeUndefined();
+    await expect(kit.call({ command: `cat ${doc}` }, 'pidesk_bg_shell')).resolves.toBeUndefined();
   });
 
-  it('blocks a relative shell path from an ancestor folder but not an ordinary word', async () => {
+  it('blocks shell commands that could change the managed folder', async () => {
+    const kit = guarded();
+    const other = resolve(project, 'moved.md');
+    const writes = [
+      `rm ${doc}`,
+      `mv ${doc} ${other}`,
+      `echo changed > ${doc}`,
+      `sed -i 's/managed/changed/' ${doc}`,
+      `cp ${doc} ${other}`,
+    ];
+    for (const command of writes) await expect(kit.call({ command })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: `rm ${doc}` }, 'pidesk_bg_shell')).resolves.toEqual(blocked());
+    await expect(kit.call({ command: 'touch new.md', workdir: knowledge })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: 'rm doc.md', workdir: raw })).resolves.toEqual(blocked());
+    expect(kit.requests).toHaveLength(0);
+  });
+
+  it('reads a relative shell path from an ancestor folder but blocks relative writes', async () => {
     const kit = load({
       cwd: root,
       protectedPaths: [knowledge],
       state: { mode: 'bypass', profile: 'code', outputStyle: 'default', allowed: new Set() },
     });
-    await expect(kit.call({ command: 'cat knowledge/kb/raw/doc.md' })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: 'cat knowledge/kb/raw/doc.md' })).resolves.toBeUndefined();
     await expect(kit.call({ command: 'echo knowledge' })).resolves.toBeUndefined();
+    await expect(kit.call({ command: 'rm knowledge/kb/raw/doc.md' })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: 'echo changed > knowledge/kb/raw/doc.md' })).resolves.toEqual(blocked());
   });
 
   it('leaves the project and ordinary shell commands alone', async () => {

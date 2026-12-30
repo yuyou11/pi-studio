@@ -41,8 +41,10 @@ export const READ_ONLY_TOOLS = new Set([
 ]);
 export const EDIT_TOOLS = new Set(['edit', 'write']);
 export const SHELL_TOOL_NAMES: ReadonlySet<string> = new Set(['bash', 'powershell', 'pidesk_bg_shell']);
-/** Built-in file tools whose `path` argument must stay out of protected app folders. */
-export const PATH_TOOL_NAMES = new Set(['read', 'grep', 'find', 'ls', 'edit', 'write']);
+/** Built-in file tools that only read, so they may look into protected app folders. */
+export const READ_PATH_TOOL_NAMES: ReadonlySet<string> = new Set(['read', 'grep', 'find', 'ls']);
+/** Built-in file tools that take a `path` argument; their writes must stay out of protected app folders. */
+export const PATH_TOOL_NAMES = new Set([...READ_PATH_TOOL_NAMES, 'edit', 'write']);
 
 /** Relative path-looking tokens in a shell command, for the protected-path gate. */
 const RELATIVE_PATH_TOKEN = /(?:^|[\s"'=(<>|;&,])((?:\.{1,2}[\\/]|[A-Za-z0-9_@%+.-]+[\\/])[^\s"'<>|;&)(,]*)/g;

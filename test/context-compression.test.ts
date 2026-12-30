@@ -30,6 +30,7 @@ import {
 import { applyCompactionSettings } from '../src/agent/context-compression/settings';
 import { OutboundCompressionController } from '../src/agent/context-compression/controller';
 import { PEER_HINTS_CUSTOM_TYPE } from '../src/shared/peer-hints';
+import { PROMPT_UPDATE_CUSTOM_TYPE } from '../src/shared/prompt-update';
 import { CONTEXT_COMPRESSION_ENTRY_TYPE, CONTEXT_CONTINUATION_TYPE } from '../src/agent/context-compression/outbound';
 
 const config = (overrides: Partial<ContextCompressionSettings> = {}) =>
@@ -517,8 +518,8 @@ describe('checkpoint restore', () => {
     expect(messages.some((message) => message.role === 'assistant')).toBe(true);
   });
 });
-describe('transient peer hints', () => {
-  it('keeps transient peer hints out of the checkpoint and puts them back before the last user', () => {
+describe('persisted peer hints and prompt updates', () => {
+  it('keeps a persisted peer hint where it was written instead of moving it before the latest user', () => {
     const manager = SessionManager.inMemory('/p');
     manager.appendMessage({ role: 'user', content: 'old request', timestamp: 1 } as never);
     manager.appendMessage({
@@ -526,55 +527,157 @@ describe('transient peer hints', () => {
       content: [{ type: 'text', text: 'x'.repeat(6000) }],
       timestamp: 2,
     } as never);
+    manager.appendCustomMessageEntry(PEER_HINTS_CUSTOM_TYPE, 'PEER_HINT_UNIQUE_ABC', false);
     manager.appendMessage({ role: 'user', content: 'current request', timestamp: 4 } as never);
-    const projected = manager
+    const ctx = {
+      model: { provider: 'p', id: 'm', contextWindow: 1_000, maxTokens: 100 },
+      sessionManager: manager,
+      getContextUsage: () => ({ tokens: 100, contextWindow: 1_000, percent: 10 }),
+      ui: { notify: () => {} },
+    } as unknown as ExtensionContext;
+    const controller = new OutboundCompressionController({
+      getConfig: () => config({ auto: false }),
+      appendEntry: () => {},
+    });
+    controller.onSessionStart(ctx);
+    const base = manager
       .buildSessionProjection()
       .messages.filter((message) => message.role !== 'system') as unknown as CompressionMessage[];
-    const withHint = [
-      ...projected.slice(0, 2),
-      {
-        role: 'custom',
-        customType: PEER_HINTS_CUSTOM_TYPE,
-        display: false,
-        content: 'PEER_HINT_UNIQUE_ABC',
-        timestamp: 3,
-      },
-      ...projected.slice(2),
-    ];
+    const result = controller.onContext({ type: 'context', messages: base as never }, ctx);
+    const messages = (result.messages ?? []) as unknown as CompressionMessage[];
+    expect(messages.filter((message) => message.customType === PEER_HINTS_CUSTOM_TYPE)).toHaveLength(1);
+    expect(messages[2]).toMatchObject({ customType: PEER_HINTS_CUSTOM_TYPE, content: 'PEER_HINT_UNIQUE_ABC' });
+    expect(messages.at(-1)?.role).toBe('user');
+    expect(messages.at(-1)?.content).toBe('current request');
+  });
 
+  it('carries the latest prompt-section update across a compression that summarizes it', () => {
+    const manager = SessionManager.inMemory('/p');
+    manager.appendMessage({ role: 'user', content: 'old request', timestamp: 1 } as never);
+    manager.appendMessage({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'x'.repeat(6000) }],
+      timestamp: 2,
+    } as never);
+    manager.appendCustomMessageEntry(PROMPT_UPDATE_CUSTOM_TYPE, 'PROMPT_UPDATE_ABC', false, {
+      sections: { project: 'PROMPT_UPDATE_ABC' },
+    });
+    manager.appendMessage({ role: 'user', content: 'current request', timestamp: 4 } as never);
+
+    let usageTokens = 900;
     const appended: unknown[] = [];
     const ctx = {
       model: { provider: 'p', id: 'm', contextWindow: 1_000, maxTokens: 100 },
       sessionManager: manager,
-      getContextUsage: () => ({ tokens: 900, contextWindow: 1_000, percent: 90 }),
+      getContextUsage: () => ({ tokens: usageTokens, contextWindow: 1_000, percent: usageTokens / 10 }),
       ui: { notify: () => {} },
     } as unknown as ExtensionContext;
     const controller = new OutboundCompressionController({
       getConfig: () =>
         config({
           auto: true,
-          thresholdRatio: 0.05,
+          thresholdRatio: 0.5,
           retainRatio: 0.001,
           roundInterval: 0,
           modelSwitch: 'off',
           maxItems: 20,
           maxItemChars: 400,
         }),
-      appendEntry: (_type, data) => appended.push(data),
+      appendEntry: (type, data) => {
+        appended.push(data);
+        manager.appendCustomEntry(type, data);
+      },
     });
     controller.onSessionStart(ctx);
-    const result = controller.onContext({ type: 'context', messages: withHint as never }, ctx);
-    const messages = (result.messages ?? []) as unknown as CompressionMessage[];
-    const summary = messages.find((message) => message.role === 'compactionSummary') as
-      | { summary?: string }
-      | undefined;
-    expect(summary?.summary).toBeTruthy();
-    expect(summary?.summary).not.toContain('PEER_HINT_UNIQUE_ABC');
-    expect(appended.length).toBeGreaterThan(0);
-    expect(JSON.stringify(appended)).not.toContain('PEER_HINT_UNIQUE_ABC');
-    expect(messages.filter((message) => message.customType === PEER_HINTS_CUSTOM_TYPE)).toHaveLength(1);
-    expect(messages.at(-1)?.role).toBe('user');
-    expect(messages.at(-1)?.content).toBe('current request');
-    expect(messages.some((message) => message.customType === PEER_HINTS_CUSTOM_TYPE) === true).toBe(true);
+    const base = manager
+      .buildSessionProjection()
+      .messages.filter((message) => message.role !== 'system') as unknown as CompressionMessage[];
+    const first = (controller.onContext({ type: 'context', messages: base as never }, ctx).messages ??
+      []) as unknown as CompressionMessage[];
+    expect(first[0]?.role).toBe('compactionSummary');
+    expect(first[1]).toMatchObject({ customType: PROMPT_UPDATE_CUSTOM_TYPE, content: 'PROMPT_UPDATE_ABC' });
+    expect(first.at(-1)?.content).toBe('current request');
+    expect(JSON.stringify(appended)).toContain('PROMPT_UPDATE_ABC');
+
+    // A newer update appended after the checkpoint supersedes the carried one in the output.
+    manager.appendCustomMessageEntry(PROMPT_UPDATE_CUSTOM_TYPE, 'PROMPT_UPDATE_NEWER', false, {
+      sections: { project: 'PROMPT_UPDATE_NEWER' },
+    });
+    manager.appendMessage({ role: 'user', content: 'next request', timestamp: 5 } as never);
+    usageTokens = 100;
+    const base2 = manager
+      .buildSessionProjection()
+      .messages.filter((message) => message.role !== 'system') as unknown as CompressionMessage[];
+    const second = (controller.onContext({ type: 'context', messages: base2 as never }, ctx).messages ??
+      []) as unknown as CompressionMessage[];
+    const updates = second.filter((message) => message.customType === PROMPT_UPDATE_CUSTOM_TYPE);
+    expect(updates).toHaveLength(1);
+    expect(updates[0]?.content).toBe('PROMPT_UPDATE_NEWER');
+    expect(JSON.stringify(second)).not.toContain('PROMPT_UPDATE_ABC');
+  });
+
+  it('applies a round-interval compression at the idle boundary, not mid-turn', () => {
+    const manager = SessionManager.inMemory('/p');
+    manager.appendMessage({ role: 'user', content: 'old request', timestamp: 1 } as never);
+    manager.appendMessage({
+      role: 'assistant',
+      content: [{ type: 'text', text: 'x'.repeat(6000) }],
+      timestamp: 2,
+    } as never);
+    manager.appendMessage({ role: 'user', content: 'current request', timestamp: 3 } as never);
+    const ctx = {
+      model: { provider: 'p', id: 'm', contextWindow: 1_000, maxTokens: 100 },
+      sessionManager: manager,
+      getContextUsage: () => ({ tokens: 500, contextWindow: 1_000, percent: 50 }),
+      ui: { notify: () => {} },
+    } as unknown as ExtensionContext;
+    const appended: { type: string; data: unknown }[] = [];
+    const controller = new OutboundCompressionController({
+      getConfig: () =>
+        config({
+          auto: true,
+          thresholdRatio: 0.99,
+          retainRatio: 0.001,
+          roundInterval: 1,
+          modelSwitch: 'off',
+        }),
+      appendEntry: (type, data) => {
+        appended.push({ type, data });
+        manager.appendCustomEntry(type, data);
+      },
+    });
+    controller.onSessionStart(ctx);
+    const base = manager
+      .buildSessionProjection()
+      .messages.filter((message) => message.role !== 'system') as unknown as CompressionMessage[];
+    controller.onTurnEnd(
+      {
+        type: 'turn_end',
+        turnIndex: 0,
+        message: {
+          role: 'assistant',
+          content: [{ type: 'text', text: 'done' }],
+          timestamp: 4,
+          stopReason: 'stop',
+          usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0, totalTokens: 15 },
+        },
+        toolResults: [],
+        messageEntryId: 'm1',
+        toolResultEntryIds: [],
+        context: { contextMessages: base },
+        entries: [],
+      } as never,
+      ctx,
+    );
+    const before = (controller.onContext({ type: 'context', messages: base as never }, ctx).messages ??
+      []) as unknown as CompressionMessage[];
+    expect(before.some((message) => message.role === 'compactionSummary')).toBe(false);
+    expect(appended).toHaveLength(0);
+
+    controller.onAgentSettled(ctx);
+    expect(appended.some((entry) => entry.type === CONTEXT_COMPRESSION_ENTRY_TYPE)).toBe(true);
+    const after = (controller.onContext({ type: 'context', messages: base as never }, ctx).messages ??
+      []) as unknown as CompressionMessage[];
+    expect(after[0]?.role).toBe('compactionSummary');
   });
 });
