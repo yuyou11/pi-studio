@@ -179,7 +179,11 @@ const components: Components = {
   },
   table({ children }) {
     return (
-      <div className="overflow-x-auto">
+      // Only a genuinely wide table scrolls sideways; the conversation owns vertical scrolling.
+      // Without the explicit y-hidden, `overflow-x: auto` makes the wrapper a vertical scroll
+      // container too (computed `overflow-y: auto`), and visual overflow from tall KaTeX cells
+      // grows a barely-movable vertical bar that swallows the wheel.
+      <div className="overflow-x-auto overflow-y-hidden">
         <table>{children}</table>
       </div>
     );

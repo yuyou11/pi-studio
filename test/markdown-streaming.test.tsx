@@ -29,6 +29,14 @@ describe('MarkdownBlocks', () => {
     r.unmount();
   });
 
+  it('keeps a table scrollable only sideways', () => {
+    const r = render(<MarkdownBlocks text={'| a | b |\n| --- | --- |\n| 1 | 2 |'} sessionId="s" />);
+    const wrapper = r.container.querySelector('table')?.parentElement;
+    expect(wrapper?.className).toContain('overflow-x-auto');
+    expect(wrapper?.className).toContain('overflow-y-hidden');
+    r.unmount();
+  });
+
   it('coalesces live updates and shows the settled text at once', () => {
     vi.useFakeTimers();
     const r = render(<MarkdownBlocks text="first" sessionId="s" animate />);
