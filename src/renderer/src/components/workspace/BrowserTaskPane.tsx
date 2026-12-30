@@ -43,14 +43,16 @@ export function BrowserTaskDock({ sid, approval }: { sid: string; approval: Brow
   const t = useT();
   if (!approval) return null;
   return (
-    <div className="mx-4 my-2 flex flex-wrap items-center gap-2 rounded-md surface-flat bg-card p-3 text-sm">
-      <span className="min-w-0 flex-1 break-all">{t('browserTask.approval', { origin: approval.origin })}</span>
-      <Button size="sm" variant="outline" onClick={() => decide(sid, approval.id, 'cancel')}>
-        {t('browserTask.cancel')}
-      </Button>
-      <Button size="sm" onClick={() => decide(sid, approval.id, 'approve')}>
-        {t('browserTask.approve')}
-      </Button>
+    <div className="mx-auto w-full max-w-[786px] shrink-0 px-6 pb-2">
+      <div className="flex flex-wrap items-center gap-2 rounded-md surface-flat bg-card p-3 text-sm">
+        <span className="min-w-0 flex-1 break-all">{t('browserTask.approval', { origin: approval.origin })}</span>
+        <Button size="sm" variant="outline" onClick={() => decide(sid, approval.id, 'cancel')}>
+          {t('browserTask.cancel')}
+        </Button>
+        <Button size="sm" onClick={() => decide(sid, approval.id, 'approve')}>
+          {t('browserTask.approve')}
+        </Button>
+      </div>
     </div>
   );
 }
