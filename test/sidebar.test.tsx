@@ -261,3 +261,32 @@ it('puts the update pill inside the app menu button', () => {
   expect(badge.className).toContain('bg-destructive');
   expect(badge.getAttribute('title')).toBe('v9.9.9 available');
 });
+
+it('marks beta builds with a pill next to the app name', () => {
+  setApp((state) => {
+    state.view = 'work';
+    state.current = null;
+    state.sessions = {};
+    state.info = {
+      platform: 'linux',
+      version: '1.1.0-beta2',
+      demo: false,
+      dataDir: '/tmp',
+      agentDir: '/tmp',
+      extensionsDir: '/tmp',
+      defaultWorktreeDir: '/tmp',
+      versions: {},
+    };
+  });
+  onTestFinished(() => setApp((state) => void (state.info = null)));
+  render(
+    <TooltipProvider delayDuration={0}>
+      <Sidebar />
+    </TooltipProvider>,
+  );
+
+  const trigger = screen.getByRole('button', { name: /Pi-studio/ });
+  const badge = within(trigger).getByText('BETA');
+  expect(badge.className).toContain('bg-destructive');
+  expect(badge.getAttribute('title')).toBe('v1.1.0-beta2');
+});

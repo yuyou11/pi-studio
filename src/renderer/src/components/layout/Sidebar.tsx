@@ -1222,6 +1222,20 @@ function BrandLabel() {
   );
 }
 
+function BetaBadge() {
+  const t = useT();
+  const version = useApp((s) => s.info?.version);
+  if (!version || !/beta/i.test(version)) return null;
+  return (
+    <span
+      className="shrink-0 rounded-full bg-destructive px-1.5 py-0.5 text-[10px] leading-none font-medium text-white"
+      title={`v${version}`}
+    >
+      {t('sidebar.beta')}
+    </span>
+  );
+}
+
 function UpdateBadge() {
   const t = useT();
   const available = useApp((s) => s.update.available);
@@ -1246,6 +1260,7 @@ function UserMenu() {
       <DropdownMenuTrigger className="group flex h-9 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-sm transition-colors hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent">
         <span className="spark shrink-0" />
         <BrandLabel />
+        <BetaBadge />
         <UpdateBadge />
         {info?.demo && <span className="rounded bg-muted px-1.5 text-[10px] text-muted-foreground">DEMO</span>}
         <ChevronUpIcon className="ml-auto size-3.5 text-muted-foreground transition-transform duration-200 group-data-[state=open]:rotate-180 motion-reduce:transition-none" />
