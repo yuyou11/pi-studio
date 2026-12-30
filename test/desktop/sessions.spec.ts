@@ -631,19 +631,17 @@ test('workspace boundaries stay clear without elevation in populated layouts', a
     }
   }
 
-  // Flattening the composer must not remove its file-drag ring.
+  // Dragging files over the composer opens the glass drop overlay, not a ring on the card.
   const input = page.locator('textarea[data-composer-input]');
-  const composer = page.locator('.surface-flat').filter({ has: input });
-  const beforeDrag = await composer.evaluate((element) => getComputedStyle(element).boxShadow);
+  const overlay = page.getByTestId('file-drop-overlay');
   await input.evaluate((element) => {
     const dataTransfer = new DataTransfer();
     dataTransfer.items.add(new File(['context'], 'context.txt', { type: 'text/plain' }));
     element.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer }));
   });
-  await expect(composer).toHaveClass(/ring-2/);
-  await expect(composer).not.toHaveCSS('box-shadow', beforeDrag);
+  await expect(overlay).toHaveAttribute('data-open', '');
   await input.dispatchEvent('dragleave');
-  await expect(composer).not.toHaveClass(/ring-2/);
+  await expect(overlay).not.toHaveAttribute('data-open', '');
 
   // Search controls keep their own borders and keyboard focus; they are not content surfaces.
   await files.getByRole('button', { name: /Find in files/ }).click();
@@ -945,4 +943,43 @@ test('each session keeps its own workspace: no surprise Diff, layout restored on
   await expect(dock.getByRole('tab', { name: 'Files', selected: true })).toBeVisible();
   await diff.click();
   await expect(changedFiles).toBeVisible();
+});
+
+test('the conversation column and composer shrink with the workspace dock', async () => {
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1200, 900));
+  await startSession('添加深色模式');
+  await expect(page.getByRole('button', { name: 'Rewind to here', exact: true })).toBeEnabled({ timeout: 60_000 });
+  await addWorkspaceTab('Files', 'titlebar');
+
+  const widths = () =>
+    page.evaluate(() => {
+      const width = (el: Element | null) => (el ? Math.round(el.getBoundingClientRect().width) : null);
+      const conversation = document.querySelector('[id="conversation"]');
+      const content = document.querySelector('.transcript-content');
+      const composer = document.querySelector('[data-pet-zone]');
+      return { conversation: width(conversation), content: width(content), composer: width(composer) };
+    });
+  await expect
+    .poll(async () => {
+      const { conversation, content, composer } = await widths();
+      return conversation !== null && conversation < 786 && content === conversation && composer === conversation;
+    })
+    .toBe(true);
+  const before = (await widths()).conversation!;
+
+  // Drag the separator far left: the middle panel stops at its minimum, and the column must follow.
+  const handle = page.locator('[data-workspace-split] > [role="separator"]');
+  const box = await handle.boundingBox();
+  expect(box).not.toBeNull();
+  await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(40, box!.y + box!.height / 2, { steps: 8 });
+  await page.mouse.up();
+
+  await expect
+    .poll(async () => {
+      const { conversation, content, composer } = await widths();
+      return conversation !== null && conversation < before && content === conversation && composer === conversation;
+    })
+    .toBe(true);
 });

@@ -530,6 +530,18 @@
   .transcript-scrollarea:has(.transcript-scroller[data-scrolling]) .transcript-scrollbar {
     opacity: 1;
   }
+  /*
+   * Radix wraps the viewport's children in a `display: table` box so a horizontal scroll area can
+   * size itself to its content. The transcript scrolls vertically and its column must shrink with
+   * the conversation panel when the right workspace takes width; with the table wrapper a wide
+   * tool row or code block pins the column wider than its panel and the composer below it. Keep
+   * the wrapper a plain full-width block so the column always follows the panel.
+   */
+  .transcript-scroller > div {
+    display: block !important;
+    width: 100%;
+    min-width: 0 !important;
+  }
   @media (prefers-reduced-motion: reduce) {
     .transcript-scrollbar {
       transition: none;
