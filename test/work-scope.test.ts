@@ -92,6 +92,8 @@ describe('Work scope', () => {
     );
     expect(check('bash', { command: 'curl https://example.com/a/b -o page.html' }).kind).toBe('inside');
     expect(check('bash', { command: `cat ${path.join(work, 'a.md')}` }, { readOnlyCommand: true }).kind).toBe('inside');
+    // A quoted slash is data in the script, not the filesystem root.
+    expect(check('bash', { command: `python3 - <<'EOF'\nprint('a'.replace('\\n', '/'))\nEOF` }).kind).toBe('inside');
   });
 
   it('lets a read-only command read the Code folders, but any other command writes only the working folder', () => {

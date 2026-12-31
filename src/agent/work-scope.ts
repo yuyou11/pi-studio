@@ -71,6 +71,9 @@ function resolveToken(token: string, cwd: string): string | null {
   if (process.platform === 'win32' && drive) rest = `${drive[1].toUpperCase()}:${rest.slice(2) || '/'}`;
   if (/^\/(?:dev)(?:\/|$)/.test(rest)) return null;
   const abs = path.resolve(cwd, rest);
+  // A bare `/` (or `C:\`): a string literal in a script, not a directory endpoint worth tracking.
+  // Treating it as a target would make it contain every protected folder and block ordinary commands.
+  if (path.parse(abs).root === abs) return null;
   if (rest.startsWith('/') && SYSTEM_ROOTS.has(rest.split('/')[1])) return abs;
   // `sed '/x/d'` and `grep "/api/"` look like paths: keep a token only when the place exists.
   const parent = path.dirname(abs);

@@ -1026,4 +1026,11 @@ describe('Knowledge-base path gate', () => {
     await expect(kit.call({ command: 'git status' })).resolves.toBeUndefined();
     expect(kit.requests).toHaveLength(0);
   });
+
+  it('does not mistake a quoted slash in a script for the filesystem root', async () => {
+    const kit = guarded();
+    const script = `python3 - <<'EOF'\nprint('a'.replace('\\\\n', '/'))\nEOF`;
+    await expect(kit.call({ command: script })).resolves.toBeUndefined();
+    expect(kit.requests).toHaveLength(0);
+  });
 });
