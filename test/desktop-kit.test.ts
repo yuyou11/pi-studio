@@ -16,6 +16,7 @@ import { PLAN_CHOICES, type UiResponse } from '../src/shared/protocol';
 import { PERSONA_MANAGE_TOOL, personaAgentName, systemPersona, type PersonaCard } from '../src/shared/personas';
 import { TURN_SECTIONS } from '../src/agent/turn-prompt';
 import { PROMPT_UPDATE_CUSTOM_TYPE } from '../src/shared/prompt-update';
+import { BROWSER_TASK_TOOL } from '../src/shared/browser-task';
 
 type Review = NonNullable<KitHost['review']>;
 type ToolInfo = ReturnType<ExtensionAPI['getAllTools']>[number];
@@ -162,6 +163,34 @@ describe('Background tasks', () => {
 });
 
 describe('Visible browser', () => {
+  it('leaves the origin approval to the browser task instead of asking for the tool again', async () => {
+    const kit = load();
+    kit.state.mode = 'default';
+    await expect(
+      kit.call({ action: 'open', url: 'http://127.0.0.1:4188/' }, BROWSER_TASK_TOOL),
+    ).resolves.toBeUndefined();
+    expect(kit.requests).toHaveLength(0);
+  });
+
+  it('still blocks the browser tool in Plan mode and Chat', async () => {
+    const plan = load();
+    plan.state.mode = 'plan';
+    await expect(
+      plan.call({ action: 'open', url: 'http://127.0.0.1:4188/' }, BROWSER_TASK_TOOL),
+    ).resolves.toMatchObject({
+      block: true,
+    });
+    expect(plan.requests).toHaveLength(0);
+    const chat = load({
+      state: { mode: 'default', profile: 'chat', outputStyle: 'default', allowed: new Set<string>() },
+    });
+    await expect(
+      chat.call({ action: 'open', url: 'http://127.0.0.1:4188/' }, BROWSER_TASK_TOOL),
+    ).resolves.toMatchObject({
+      block: true,
+    });
+  });
+
   it('returns a screenshot as a model-facing image block without duplicating the data in text', async () => {
     const data = 'iVBORw0KGgo=';
     const kit = load({
@@ -730,6 +759,8 @@ describe('Persona management injection', () => {
 
 describe('Prompt updates on routes without in-history system updates', () => {
   it('freezes the leading sections and appends a hidden update when one changes', async () => {
+    const rendered = (sections: Record<string, string>) =>
+      Object.fromEntries(Object.entries(sections).map(([name, value]) => [name, `<${name}>\n${value}\n</${name}>`]));
     let userText = 'Call me A-Li.';
     const projection = { messages: [] as Array<Record<string, unknown>> };
     const loaded = load(
@@ -749,12 +780,16 @@ describe('Prompt updates on routes without in-history system updates', () => {
     projection.messages.push({
       role: 'system',
       content: '',
-      sections: { ...first.sections },
+      sections: rendered(first.sections),
       timestamp: 0,
     });
-    userText = 'Call me B.';
     const second = await loaded.beforeStart({ sections: {}, selectedTools: [] });
     expect(second.sections[TURN_SECTIONS.user]).toBe('Call me A-Li.');
+    expect(loaded.sendMessage).not.toHaveBeenCalled();
+
+    userText = 'Call me B.';
+    const third = await loaded.beforeStart({ sections: {}, selectedTools: [] });
+    expect(third.sections[TURN_SECTIONS.user]).toBe('Call me A-Li.');
     expect(loaded.sendMessage).toHaveBeenCalledTimes(1);
     const [message, options] = loaded.sendMessage.mock.calls[0]!;
     expect(message).toMatchObject({ customType: PROMPT_UPDATE_CUSTOM_TYPE, display: false });
@@ -770,8 +805,8 @@ describe('Prompt updates on routes without in-history system updates', () => {
       details: message.details,
       timestamp: 1,
     });
-    const third = await loaded.beforeStart({ sections: {}, selectedTools: [] });
-    expect(third.sections[TURN_SECTIONS.user]).toBe('Call me A-Li.');
+    const fourth = await loaded.beforeStart({ sections: {}, selectedTools: [] });
+    expect(fourth.sections[TURN_SECTIONS.user]).toBe('Call me A-Li.');
     expect(loaded.sendMessage).toHaveBeenCalledTimes(1);
   });
 });

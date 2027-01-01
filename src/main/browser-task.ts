@@ -909,6 +909,22 @@ export class BrowserTasks {
     if (sid !== this.selectedSession || !this.windowVisible()) throw new Error('Open the owning local session first.');
 
     const existing = this.tasks.get(sid);
+    // Approval is per origin. Opening another local site (for example after its dev server moved to
+    // a free port) replaces the old tabs and asks again instead of leaving the old page on screen.
+    if (existing && (cmd.action === 'open' || cmd.action === 'newTab')) {
+      const url = browserTaskUrl(cmd.url);
+      if (!url) throw new Error('Choose a local development URL with an explicit non-default port.');
+      if (url.origin !== existing.origin) {
+        this.drop(existing, 'Browser task moved to another origin.');
+        return this.run(sid, id, {
+          action: 'open',
+          url: cmd.url,
+          ...(cmd.format !== undefined ? { format: cmd.format } : {}),
+          ...(cmd.maxChars !== undefined ? { maxChars: cmd.maxChars } : {}),
+          ...(cmd.privateMode !== undefined ? { privateMode: cmd.privateMode } : {}),
+        });
+      }
+    }
     if (cmd.action === 'open' && !existing) {
       const url = browserTaskUrl(cmd.url);
       if (!url) throw new Error('Choose a local development URL with an explicit non-default port.');

@@ -213,6 +213,66 @@ it('cancels pending requests without opening or reusing a tab', async () => {
   expect(tasks.opening(part, url)).toBeNull();
 });
 
+it('replaces the task and asks again when the AI opens another origin', async () => {
+  const first = await active();
+  const oldTask = first.tasks.view(sid)!;
+  const nextUrl = 'http://127.0.0.1:5173/app';
+  const open = first.tasks.run(sid, 'open-other', { action: 'open', url: nextUrl });
+  const next = first.tasks.view(sid)!;
+
+  // The old page is gone before the new origin is approved; the reply waits for that approval.
+  expect(next.id).not.toBe(oldTask.id);
+  expect(next).toMatchObject({ origin: 'http://127.0.0.1:5173', phase: 'approval', activeTabId: next.tabs[0].tabId });
+  expect(next.tabs).toMatchObject([{ url: nextUrl, active: true }]);
+  expect(first.guest.close).toHaveBeenCalledOnce();
+  expect(first.tasks.opening(browserTaskPartition(oldTask.id), url)).toBeNull();
+
+  const tabId = next.tabs[0].tabId;
+  first.tasks.decide(sid, next.id, 'approve');
+  const second = makeGuest({ url: nextUrl });
+  expect(first.tasks.attach(next.id, tabId, second.guest as unknown as WebContents)).toBe(true);
+  first.tasks.visible(sid, next.id, true);
+  second.guest.emit('did-finish-load');
+  await expect(open).resolves.toMatchObject({ tab: next.id, tabId, url: nextUrl });
+});
+
+it('also re-approves when an existing task opens a new tab on another origin', async () => {
+  const first = await active();
+  const oldTask = first.tasks.view(sid)!;
+  const nextUrl = 'http://127.0.0.1:5174/new';
+  const open = first.tasks.run(sid, 'new-origin-tab', {
+    action: 'newTab',
+    tab: oldTask.id,
+    url: nextUrl,
+    format: 'text',
+  });
+  const next = first.tasks.view(sid)!;
+  expect(next).toMatchObject({ origin: 'http://127.0.0.1:5174', phase: 'approval' });
+  expect(next.tabs).toMatchObject([{ url: nextUrl }]);
+  expect(first.guest.close).toHaveBeenCalledOnce();
+
+  const tabId = next.tabs[0].tabId;
+  first.tasks.decide(sid, next.id, 'approve');
+  const second = makeGuest({
+    url: nextUrl,
+    executeResult: { ok: true },
+  });
+  second.guest.executeJavaScriptInIsolatedWorld.mockImplementation(async (_world, scripts) => {
+    const step = stepInput(scripts[0].code);
+    return step?.action === 'content' ? { ...content, url: nextUrl, text: 'New origin' } : { ok: true };
+  });
+  expect(first.tasks.attach(next.id, tabId, second.guest as unknown as WebContents)).toBe(true);
+  first.tasks.visible(sid, next.id, true);
+  second.guest.emit('did-finish-load');
+  await expect(open).resolves.toMatchObject({
+    tab: next.id,
+    tabId,
+    url: nextUrl,
+    format: 'text',
+    content: 'New origin',
+  });
+});
+
 it('fits screenshots to the CSS viewport, crops a ref and falls back to JPEG when PNG is too large', async () => {
   const large = nativeImage(2560, 1600);
   const first = await active({ capture: large, viewport: { width: 1280, height: 800 } });

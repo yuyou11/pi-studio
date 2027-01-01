@@ -1,4 +1,5 @@
 import { ARTIFACT_ID_PATTERN } from './artifacts';
+import { BROWSER_TASK_TOOL } from './browser-task';
 import type { MessageKey } from './i18n';
 
 type Activity = Extract<MessageKey, `activity.${string}.running`> extends `activity.${infer A}.running` ? A : never;
@@ -34,7 +35,7 @@ const specs: Readonly<Record<string, ActivitySpec>> = {
   pidesk_remember: { activity: 'remember' },
   pidesk_present_files: { activity: 'files' },
   pidesk_web_fetch: { activity: 'webFetch', subject: ['url'] },
-  pidesk_browser_task: {
+  [BROWSER_TASK_TOOL]: {
     activity: 'browser',
     subject: ['url'],
     actions: {

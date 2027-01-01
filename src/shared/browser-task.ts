@@ -5,6 +5,8 @@ import { workspaceHttpUrl } from './workspace-web';
 export type { BrowserTaskCommand } from './browser-task-schema';
 
 export const BROWSER_TASK_PARTITION = 'pi-browser-task-';
+/** The model-facing tool that drives the visible browser task. */
+export const BROWSER_TASK_TOOL = 'pidesk_browser_task';
 export const browserTaskPartition = (id: string, privateMode = false): string =>
   `${BROWSER_TASK_PARTITION}${privateMode ? 'private-' : ''}${id}`;
 export const BROWSER_POINTER_BUTTONS = ['left', 'right', 'middle'] as const;
