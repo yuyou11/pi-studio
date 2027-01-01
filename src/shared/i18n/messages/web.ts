@@ -35,4 +35,18 @@ export const web = defineMessages({
     en: 'DeepSeek’s own index; billed per successful search',
     zh: 'DeepSeek 自研索引，按成功搜索次数计费',
   },
+
+  // ---- agent-side errors (tool result text)
+  'web.noKeyForEngine': {
+    en: '{engine} is chosen for web search but has no API key. Ask the user to add it in Settings → Web search.',
+    zh: '{engine} 被选作联网搜索，但没有 API 密钥。请让用户在 设置 → 联网搜索 中添加。',
+  },
+  'web.noKeyToTest': {
+    en: 'No {engine} key to test',
+    zh: '没有可测试的 {engine} 密钥',
+  },
+  'web.searchFailed': {
+    en: 'Web search failed. {failures}',
+    zh: '联网搜索失败。{failures}',
+  },
 });

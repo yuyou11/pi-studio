@@ -64,6 +64,16 @@ export function fmtDur(ms: number) {
 
 export const fmtTok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 
+/** Compact token count that also handles millions/billions: 1.2k / 30.4M / 3.4B. */
+export function fmtTokCompact(n: number): string {
+  const [unit, suffix] = n >= 1e9 ? [1e9, 'B'] : n >= 1e6 ? [1e6, 'M'] : n >= 1e3 ? [1e3, 'k'] : [1, ''];
+  const v = n / unit;
+  return `${v >= 100 || unit === 1 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, '')}${suffix}`;
+}
+
+/** Token count with thousands separators, as shown in the run/usage breakdown. */
+export const fmtTokExact = (n: number) => Math.round(n).toLocaleString('en-US');
+
 /** Format a streaming output rate as whole tokens per second. */
 export function fmtTokPerSec(tokens: number, ms: number) {
   return tokens > 0 && ms > 0 ? String(Math.round((tokens * 1000) / ms)) : '0';

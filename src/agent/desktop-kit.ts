@@ -24,7 +24,8 @@ import {
   type ExtensionFactory,
 } from '@earendil-works/pi-coding-agent';
 import { getCurrentSystemMessage } from '@earendil-works/pi-ai';
-import { BrowserTaskCommand, type BrowserTaskReply } from '@shared/browser-task';
+import { BrowserTaskCommand } from '@shared/browser-task-schema';
+import type { BrowserTaskReply } from '@shared/browser-task';
 import { READ_SESSION_TOOL, RENAME_SESSION_TOOL } from '@shared/desktop-activity';
 import { SEND_MESSAGE_TOOL } from '@shared/peer-message';
 import { PEER_HINTS_CUSTOM_TYPE } from '@shared/peer-hints';
@@ -56,7 +57,8 @@ import {
   SHELL_TOOL_NAMES,
   READ_PATH_TOOL_NAMES,
   PATH_TOOL_NAMES,
-  overlapsProtected,
+  insideProtected,
+  shellTargetTouchesProtected,
   commandPathTargets,
   isRiskyCommand,
   isPrAutomationCommand,
@@ -405,7 +407,7 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
         // changes go through their own tools, which handle approval and indexing.
         if (PATH_TOOL_NAMES.has(name) && !READ_PATH_TOOL_NAMES.has(name)) {
           const target = resolve(ctx.cwd, typeof input.path === 'string' && input.path.trim() ? input.path : '.');
-          if (overlapsProtected(target, protectedPaths)) return blocked;
+          if (insideProtected(target, protectedPaths)) return blocked;
         } else if (isShell && !readOnlyCommand) {
           const workdir =
             typeof input.workdir === 'string' && input.workdir.trim() ? resolve(ctx.cwd, input.workdir) : undefined;
@@ -413,7 +415,7 @@ export function createDesktopKit(host: KitHost): ExtensionFactory {
           const base = workdir ?? (name === 'bash' ? shellBackend.cwd : undefined) ?? ctx.cwd;
           if (protectedPaths.some((root) => contains(root, base))) return blocked;
           const targets = [...(workdir ? [workdir] : []), ...commandPathTargets(command, base)];
-          if (targets.some((target) => overlapsProtected(target, protectedPaths))) return blocked;
+          if (targets.some((target) => shellTargetTouchesProtected(target, protectedPaths))) return blocked;
         }
       }
       const kbBase = typeof input.base === 'string' ? input.base : '';

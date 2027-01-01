@@ -59,6 +59,10 @@ export default defineConfig({
   },
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
+    // The diff worker resolves Shiki grammars with dynamic `import()`s. The default IIFE worker
+    // format inlines every dynamic import, which bundled all 260 languages into the worker script
+    // (~12 MB). ES module workers keep them as lazy chunks that load only when a language is used.
+    worker: { format: 'es' },
     resolve: {
       alias: {
         '@': resolve(__dirname, 'src/renderer/src'),

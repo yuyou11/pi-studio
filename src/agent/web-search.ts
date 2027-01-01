@@ -20,6 +20,7 @@ import {
   type WebSearchDraft,
   type WebSearchInfo,
 } from '@shared/web-search';
+import { tr } from '@shared/i18n/runtime';
 import { appWebSearchFile } from './app-paths';
 import { fetchPage, type FetchedPage } from './web-fetch';
 
@@ -266,7 +267,8 @@ export class WebSearch {
   /** Runs one search against one engine with a saved key (or an unsaved one), so the Settings page can check it. */
   async test(engine: SearchEngine, key?: string): Promise<void> {
     const k = key?.trim() || this.read().keys[engine] || '';
-    if (!k && !KEYLESS_ENGINES.includes(engine)) throw new Error(`No ${ENGINE_INFO[engine].label} key to test`);
+    if (!k && !KEYLESS_ENGINES.includes(engine))
+      throw new Error(tr('web.noKeyToTest', { engine: ENGINE_INFO[engine].label }));
     await ADAPTERS[engine](k, { query: 'pi desktop', maxResults: 1 });
   }
 
@@ -274,9 +276,7 @@ export class WebSearch {
   private plan(s: Stored): SearchEngine[] {
     if (s.engine !== ENGINE_AUTO) {
       if (!s.keys[s.engine] && !KEYLESS_ENGINES.includes(s.engine))
-        throw new Error(
-          `${ENGINE_INFO[s.engine].label} is chosen for web search but has no API key. Ask the user to add it in Settings → 联网搜索.`,
-        );
+        throw new Error(tr('web.noKeyForEngine', { engine: ENGINE_INFO[s.engine].label }));
       return [s.engine];
     }
     const ready = SEARCH_ENGINES.filter((e) => s.keys[e] || KEYLESS_ENGINES.includes(e));
@@ -298,7 +298,9 @@ export class WebSearch {
       }
     }
     throw new Error(
-      `Web search failed. ${failed.map((f) => `${ENGINE_INFO[f.engine].label}: ${f.reason}`).join('; ')}`,
+      tr('web.searchFailed', {
+        failures: failed.map((f) => `${ENGINE_INFO[f.engine].label}: ${f.reason}`).join('; '),
+      }),
     );
   }
 

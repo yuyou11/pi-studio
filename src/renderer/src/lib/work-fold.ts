@@ -56,6 +56,25 @@ const visibleWork = (entries: readonly WorkFoldEntry[]) =>
       : entry.tools.length > 0 || entry.thoughts.some((step) => step.text || !step.done),
   );
 
+/**
+ * Items that end a stretch of work and stay visible: replies, user messages, prompts waiting for
+ * the user (questions, approvals, plans, suggestions), status notes, and a turn the user stopped.
+ */
+function foldBoundary(item: Item): { key: string; workOpen?: boolean } | undefined {
+  if (item.kind === 'user') return item;
+  if (item.kind === 'text') return item.text ? item : undefined;
+  if (
+    item.kind === 'ask' ||
+    item.kind === 'perm' ||
+    item.kind === 'plan' ||
+    item.kind === 'suggest' ||
+    item.kind === 'note'
+  )
+    return item;
+  if (item.kind === 'foot' && item.aborted) return item;
+  return undefined;
+}
+
 function sameEntries(cached: WorkFoldItem, entries: readonly WorkFoldEntry[]) {
   return cached.entries.length === entries.length && cached.entries.every((entry, index) => entry === entries[index]);
 }
@@ -125,7 +144,7 @@ export function foldWorkItems(
       result.push(item);
       continue;
     }
-    const boundary = item.kind === 'user' ? item : item.kind === 'text' && item.text ? item : undefined;
+    const boundary = foldBoundary(item);
     if (boundary && entries.length && visibleWork(entries)) {
       pushFold(boundary);
       result.push(item);

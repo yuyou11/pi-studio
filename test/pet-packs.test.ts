@@ -8,6 +8,8 @@ import {
   cellOf,
   dragCropUnits,
   frameAt,
+  idleBreak,
+  idleBreakDelay,
   nextFrameIn,
   poseAnim,
   stripRows,
@@ -47,6 +49,27 @@ describe('bundled sprite packs', () => {
     for (const pack of packs)
       for (const name of [pack.reactions.tapLeft, pack.reactions.tapRight])
         expect(pack.animations[name], `${pack.id} is missing "${name}"`).toBeTruthy();
+  });
+
+  it('can show every strip a pack ships through some state, tier or reaction', () => {
+    for (const pack of packs) {
+      const reachable = new Set<string>([
+        'waking',
+        'sleeping',
+        pack.roam.anim,
+        pack.reactions.tapLeft,
+        pack.reactions.tapRight,
+        pack.reactions.tickle,
+        pack.reactions.drag,
+        ...Object.values(ACTIVITY_ANIM),
+      ]);
+      for (const item of pack.idlePool?.anims ?? []) reachable.add(item.anim);
+      for (const tiers of Object.values(pack.tiers ?? {})) for (const tier of tiers) reachable.add(tier.anim);
+      for (const bonus of Object.values(pack.bonus ?? {})) for (const anim of bonus.anims) reachable.add(anim);
+      for (const anims of Object.values(pack.states ?? {})) for (const anim of anims) reachable.add(anim);
+      const unreachable = Object.keys(pack.animations).filter((name) => !reachable.has(name));
+      expect(unreachable).toEqual([]);
+    }
   });
 
   it('lists the sheet pets next to the rectangle ones, and marks them as sheets', () => {
@@ -95,6 +118,46 @@ describe('poseAnim', () => {
     const bare = { ...pack, animations: { idle: pack.animations.idle } };
     expect(poseAnim(bare, pose({ activity: 'typing' }))).toBe('idle');
     expect(poseAnim(bare, pose({ tap: 'left' }))).toBe('idle');
+  });
+
+  it('shows sweeping, carrying, juggling and the working tiers', () => {
+    expect(poseAnim(pack, pose({ activity: 'sweeping' }))).toBe('compacting');
+    expect(poseAnim(pack, pose({ activity: 'carrying' }))).toBe('carrying');
+    expect(poseAnim(pack, pose({ activity: 'juggling', tier: 1 }))).toBe('music');
+    expect(poseAnim(pack, pose({ activity: 'juggling', tier: 2 }))).toBe('conducting');
+    expect(poseAnim(pack, pose({ activity: 'working', tier: 1 }))).toBe('typing');
+    expect(poseAnim(pack, pose({ activity: 'typing', tier: 2 }))).toBe('music');
+    expect(poseAnim(pack, pose({ activity: 'typing', tier: 3 }))).toBe('building');
+  });
+
+  it('uses the bonus attention strip only when the pack has it', () => {
+    const girl = SHEET_PACKS['whale-girl'];
+    expect(poseAnim(girl, pose({ activity: 'attention', bonus: 'smile-hearts' }))).toBe('smile-hearts');
+    expect(poseAnim(girl, pose({ activity: 'attention', bonus: 'thumbs-up' }))).toBe('thumbs-up');
+    expect(poseAnim(pack, pose({ activity: 'attention', bonus: 'smile-hearts' }))).toBe('happy');
+  });
+});
+
+describe('idleBreak', () => {
+  it('picks a weightier strip and uses the pack interval', () => {
+    const pack = {
+      ...SHEET_PACKS['deepy-whale'],
+      idlePool: {
+        everyMs: { min: 10, mean: 15, max: 20 },
+        anims: [
+          { anim: 'idle-look', ms: 100, weight: 1 },
+          { anim: 'idle-spout', ms: 200, weight: 3 },
+        ],
+      },
+    };
+    expect(idleBreak(pack, () => 0)).toEqual({ anim: 'idle-look', ms: 100 });
+    expect(idleBreak(pack, () => 0.3)).toEqual({ anim: 'idle-spout', ms: 200 });
+    expect(idleBreak({ ...pack, idlePool: { ...pack.idlePool, anims: [] } }, () => 0)).toBeUndefined();
+    for (const roll of [0, 0.25, 0.5, 0.75, 0.999]) {
+      const delay = idleBreakDelay(pack, () => roll);
+      expect(delay).toBeGreaterThanOrEqual(10);
+      expect(delay).toBeLessThanOrEqual(20);
+    }
   });
 });
 

@@ -1005,6 +1005,29 @@ describe('Knowledge-base path gate', () => {
     expect(kit.requests).toHaveLength(0);
   });
 
+  it('still blocks deleting or moving the managed folder itself', async () => {
+    const kit = guarded();
+    await expect(kit.call({ command: `rm -rf ${knowledge}` })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: `mv ${knowledge} ${resolve(root, 'moved')}` })).resolves.toEqual(blocked());
+    expect(kit.requests).toHaveLength(0);
+  });
+
+  it('does not treat folders above the managed folder as protected', async () => {
+    const kit = guarded();
+    await expect(kit.call({ command: `pgrep -f "DesktopEditors ${root}"` })).resolves.toBeUndefined();
+    await expect(kit.call({ command: `cp note.md ${root}/note-copy.md` })).resolves.toBeUndefined();
+    await expect(kit.call({ command: 'python3 script.py', workdir: root })).resolves.toBeUndefined();
+    expect(kit.requests).toHaveLength(0);
+  });
+
+  it('does not block a diagnostic that mentions /home while the bases live under home', async () => {
+    const kit = guarded({ protectedPaths: [resolve(os.homedir(), '.pi-studio-test-knowledge')] });
+    const reported = String.raw`PID=$(pgrep -f "DesktopEditors /home" | head -1); echo PID=$PID; sudo -n true 2>/dev/null; tr '\0' '\n' < /proc/$PID/environ | grep -i -E "display|wayland|scale|dpi|qt_|gdk|ozone|xdg" ; echo "=== 子进程命令行"; ps -o pid,ppid,cmd --ppid $PID 2>/dev/null | head -20`;
+    await expect(kit.call({ command: reported })).resolves.toBeUndefined();
+    await expect(kit.call({ command: 'cp note.md ~/' })).resolves.toBeUndefined();
+    expect(kit.requests).toHaveLength(0);
+  });
+
   it('reads a relative shell path from an ancestor folder but blocks relative writes', async () => {
     const kit = load({
       cwd: root,
@@ -1031,6 +1054,82 @@ describe('Knowledge-base path gate', () => {
     const kit = guarded();
     const script = `python3 - <<'EOF'\nprint('a'.replace('\\\\n', '/'))\nEOF`;
     await expect(kit.call({ command: script })).resolves.toBeUndefined();
+    expect(kit.requests).toHaveLength(0);
+  });
+
+  it('allows normal file work beside and around the managed folder', async () => {
+    const kit = guarded();
+    const note = resolve(project, 'note.md');
+    fs.writeFileSync(note, 'project');
+    const commands = [
+      `mkdir -p ${root}/notes && echo hi > ${root}/notes/a.md`,
+      `cp ${note} ${root}/note-copy.md`,
+      `mv ${root}/note-copy.md ${root}/note-moved.md`,
+      `rm -f ${root}/note-moved.md`,
+      `mkdir -p ${root}/knowledge-backup && echo old > ${root}/knowledge-backup/a.md`,
+      'git status && git add -A && git commit -m "docs: update user guide"',
+      `printf 'summary\\n' > ${root}/notes/summary.md`,
+      `rm -rf ${project}/*`,
+      `rm -rf ${root}/knowledge-notes*`,
+    ];
+    for (const command of commands) await expect(kit.call({ command })).resolves.toBeUndefined();
+    await expect(kit.call({ path: resolve(root, 'notes/a.md'), content: 'hi' }, 'write')).resolves.toBeUndefined();
+    expect(kit.requests).toHaveLength(0);
+  });
+
+  it('does not block a normal write whose quoted message mentions the managed folder', async () => {
+    const managed = resolve(os.homedir(), '.pi-studio-test-knowledge');
+    const kit = guarded({ protectedPaths: [managed] });
+    const rawDoc = resolve(managed, 'kb', 'raw', 'doc.md');
+    // Quoted prose in a commit message or an echo is not a file operand.
+    await expect(kit.call({ command: `git commit -m "docs: mention ${rawDoc}"` })).resolves.toBeUndefined();
+    await expect(
+      kit.call({ command: `printf '%s\\n' "backup of ${managed} done" >> ${resolve(project, 'notes.md')}` }),
+    ).resolves.toBeUndefined();
+    // A quoted operand, an eval and script runners still count.
+    await expect(kit.call({ command: `rm -rf "${rawDoc}"` })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: `bash -c "rm -rf ${managed}"` })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: `python3 -c "import shutil; shutil.rmtree('${managed}')"` })).resolves.toEqual(
+      blocked(),
+    );
+    expect(kit.requests).toHaveLength(0);
+  });
+
+  it('blocks shell globs that could cover the managed folder', async () => {
+    const kit = guarded();
+    await expect(kit.call({ command: `rm -rf ${knowledge}*` })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: `rm -rf ${resolve(knowledge, '..')}/know*` })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: `rm -rf ${root}/*` })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: `rm -rf ${knowledge}/kb/raw/*.md` })).resolves.toEqual(blocked());
+    // A sibling with a similar name, and a glob in the project, never touch it.
+    await expect(kit.call({ command: `rm -rf ${root}/knowledge-notes*` })).resolves.toBeUndefined();
+    await expect(kit.call({ command: `rm -rf ${project}/*` })).resolves.toBeUndefined();
+    expect(kit.requests).toHaveLength(0);
+  });
+
+  it('blocks relative globs and non-ASCII relative paths from an ancestor folder', async () => {
+    const unicode = resolve(root, '知识库');
+    fs.mkdirSync(resolve(unicode, 'raw'), { recursive: true });
+    const kit = load({
+      cwd: root,
+      protectedPaths: [knowledge, unicode],
+      state: { mode: 'bypass', profile: 'code', outputStyle: 'default', allowed: new Set() },
+    });
+    await expect(kit.call({ command: 'rm -rf knowledge/kb/raw/doc.md' })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: 'rm -rf */' })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: 'rm -rf 知识库/raw/a.md' })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: 'cat 知识库/raw/a.md' })).resolves.toBeUndefined();
+    expect(kit.requests).toHaveLength(0);
+  });
+
+  it('detects quoted paths with spaces that lie in a protected folder', async () => {
+    const spaced = resolve(root, 'My Documents', 'knowledge');
+    const spacedDoc = resolve(spaced, 'raw', 'doc.md');
+    fs.mkdirSync(resolve(spaced, 'raw'), { recursive: true });
+    fs.writeFileSync(spacedDoc, 'managed');
+    const kit = guarded({ protectedPaths: [knowledge, spaced] });
+    await expect(kit.call({ command: `rm -rf "${spacedDoc}"` })).resolves.toEqual(blocked());
+    await expect(kit.call({ command: `cat "${spacedDoc}"` })).resolves.toBeUndefined();
     expect(kit.requests).toHaveLength(0);
   });
 });

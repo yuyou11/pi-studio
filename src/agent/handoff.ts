@@ -1,5 +1,11 @@
 // The handoff card a long-idle session leaves when its context is rebuilt, plus the cache lifetime
 // the model catalog declares. Both are pure reads: building the card never calls a model.
+import {
+  CACHE_WARMING_MAX_IDLE_AGE_MS,
+  evaluateCacheWarming,
+  getPromptCacheTtlMs,
+  isCacheWarmingReplayable,
+} from '@earendil-works/pi-ai';
 import type { SessionManager } from '@earendil-works/pi-coding-agent';
 import type { HandoffDetails } from '@shared/idle-reset';
 import { formatIdle } from '@shared/idle-reset';
@@ -104,6 +110,25 @@ export function declaredCacheMinutes(model: {
   const seconds = long ? (cache?.long ?? cache?.short) : (cache?.short ?? cache?.long);
   if (seconds && seconds > 0) return seconds / 60;
   return providerCacheMinutes(model);
+}
+
+/**
+ * Minutes pi's idle cache warmer keeps this conversation's cache entry alive, or undefined when it would not warm
+ * it (mode off/streaming, no declared cache lifetime, a request that cannot be replayed, or warming that would not
+ * pay for itself at this prompt size). While pi keeps the entry warm, rebuilding the context at the declared TTL
+ * would throw away a warm cache and pay full price for the history; the idle rebuild should wait for this horizon.
+ */
+export function warmedCacheMinutes(
+  model: Parameters<typeof evaluateCacheWarming>[0],
+  promptTokens: number,
+  warming: { mode: string; reasoning?: boolean },
+): number | undefined {
+  if (warming.mode !== 'idle') return undefined;
+  if (getPromptCacheTtlMs(model, undefined) === undefined) return undefined;
+  if (!isCacheWarmingReplayable(model, warming.reasoning ? { reasoning: 'high' } : undefined)) return undefined;
+  const decision = evaluateCacheWarming(model, promptTokens, 'idle');
+  if (!decision.economicsAvailable || decision.action !== 'warm') return undefined;
+  return CACHE_WARMING_MAX_IDLE_AGE_MS / 60_000;
 }
 
 /**

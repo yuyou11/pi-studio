@@ -401,7 +401,7 @@ function flushEvents() {
           if (ev.level === 'error') {
             toast.error(ev.message);
             playSound('error');
-            cuePet('error');
+            cuePet('error', s.meta.id);
             if (ev.clientId) {
               // A prompt that passed preflight but failed before delivery: mark it and bring the draft back.
               const target = s.items.find(
@@ -476,7 +476,9 @@ function runEffects(id: string, fx: Effects) {
   if (fx.editorText !== undefined) drafts.setText(sessionDraftKey(id), fx.editorText);
   if (fx.settled && !fx.settled.aborted) {
     playSound('done');
-    cuePet('done');
+    cuePet('done', id);
+  } else if (fx.settled?.aborted) {
+    cuePet('stopped', id);
   }
   if (fx.waiting) playSound('ask');
   // Away = another session is open, or the window is hidden / not in front.

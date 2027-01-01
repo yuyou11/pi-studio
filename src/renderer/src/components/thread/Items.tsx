@@ -10,6 +10,7 @@ import {
   ChevronRightIcon,
   CircleAlertIcon,
   CodeIcon,
+  DatabaseIcon,
   FilePenIcon,
   FileBoxIcon,
   FilePlus2Icon,
@@ -61,6 +62,7 @@ import { AttachmentTiles } from '@/components/common/Attachments';
 import { ContextCards } from '@/components/composer/ContextCards';
 import { InlineMessage } from '@/components/common/InlineRefs';
 import { decodeReferencePrompt, messageSegments, referenceToken } from '@shared/context-reference';
+import { cacheHitRate, turnUsageTotal, type TurnUsage } from '@shared/usage';
 import { DiffRows, TermOutput, ToolPreviewView } from '@/components/common/CodeView';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -82,7 +84,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { call } from '@/lib/api';
 import { t as tr, useT } from '@/lib/i18n';
 import { useShortcutHint } from '@/lib/shortcut-keys';
-import { ago, fmtCost, fmtMs, fmtTok, fname, useAgo } from '@/lib/format';
+import { ago, fmtCost, fmtMs, fmtTok, fmtTokCompact, fmtTokExact, fname, useAgo } from '@/lib/format';
 import {
   bareName,
   CODEMODE_TOOL,
@@ -852,11 +854,72 @@ export const FootItem = memo(function FootItem({
       >
         <GitForkIcon className="size-3.5" />
       </Button>
+      {item.turnUsage && <FootUsage usage={item.turnUsage} />}
       <span>{relativeTime}</span>
-      {item.usage && <span>· {item.usage}</span>}
+      {!item.turnUsage && item.usage && <span>· {item.usage}</span>}
     </div>
   );
 });
+
+function UsageRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-center justify-between gap-4 py-1.5">
+      <span className="shrink-0 text-muted-foreground">{label}</span>
+      <span className="min-w-0 truncate text-right tabular-nums">{value}</span>
+    </div>
+  );
+}
+
+/** The footer's token breakdown button: compact total in the footer, full per-turn numbers in a popover. */
+function FootUsage({ usage }: { usage: TurnUsage }) {
+  const t = useT();
+  const total = turnUsageTotal(usage);
+  const hit = cacheHitRate(usage);
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 gap-1.5 rounded-md bg-muted/60 px-2 text-xs font-normal text-muted-foreground tabular-nums hover:bg-accent"
+          title={t('foot.usageTitle')}
+        >
+          <DatabaseIcon className="size-3.5 shrink-0" />
+          {t('foot.usageButton', { tokens: fmtTokCompact(total) })}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="start" className="w-[19rem] p-0">
+        <div className="flex items-center gap-2 border-b px-4 py-3 text-sm">
+          <DatabaseIcon className="size-4 shrink-0 text-muted-foreground" />
+          <span className="font-medium">{t('foot.usageTitle')}</span>
+          <span className="ml-auto tabular-nums">{t('foot.usageTokens', { tokens: fmtTokExact(total) })}</span>
+        </div>
+        <div className="px-4 py-2 text-[13px]">
+          <UsageRow label={t('foot.usageModel')} value={usage.models.join(', ') || '—'} />
+          <UsageRow label={t('foot.usageCacheHit')} value={hit == null ? '—' : `${(hit * 100).toFixed(1)}%`} />
+          <UsageRow
+            label={t('foot.usageUncached')}
+            value={t('foot.usageTokens', { tokens: fmtTokExact(usage.input) })}
+          />
+          <UsageRow
+            label={t('foot.usageCacheRead')}
+            value={t('foot.usageTokens', { tokens: fmtTokExact(usage.cacheRead) })}
+          />
+          {usage.cacheWrite > 0 && (
+            <UsageRow
+              label={t('foot.usageCacheWrite')}
+              value={t('foot.usageTokens', { tokens: fmtTokExact(usage.cacheWrite) })}
+            />
+          )}
+          <UsageRow
+            label={t('foot.usageOutput')}
+            value={t('foot.usageTokens', { tokens: fmtTokExact(usage.output) })}
+          />
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 // ------------------------------------------------------------ compaction
 
@@ -1038,7 +1101,17 @@ function setThoughtsOpen(sid: string, key: string, open: boolean) {
 function setWorkFoldOpen(sid: string, textKey: string, open: boolean) {
   updateSession(sid, (v) => {
     const target = findByKey(v, textKey);
-    if (target?.kind === 'text' || target?.kind === 'user') target.workOpen = open;
+    if (
+      target?.kind === 'text' ||
+      target?.kind === 'user' ||
+      target?.kind === 'note' ||
+      target?.kind === 'ask' ||
+      target?.kind === 'perm' ||
+      target?.kind === 'plan' ||
+      target?.kind === 'suggest' ||
+      target?.kind === 'foot'
+    )
+      target.workOpen = open;
   });
 }
 

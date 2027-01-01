@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { recordRequests } from '../src/agent/request-hook/hook';
 import { RequestLog } from '../src/agent/request-hook/log';
 import { withOrigin } from '../src/agent/request-hook/origin';
-import { DEFAULT_REDACT_SETTINGS, REQUEST_STATUS, type RequestRecord } from '../src/shared/request-log';
+import { loadRedactor } from '../src/agent/request-hook/redact';
+import { DEFAULT_REDACT_SETTINGS, MASK_KIND, REQUEST_STATUS, type RequestRecord } from '../src/shared/request-log';
 
 let dir: string;
 beforeEach(() => {
@@ -277,6 +278,21 @@ describe('recordRequests with masking', () => {
     const [rec] = log.list({ limit: 1 });
     expect(rec.masked).toEqual({ EMAIL: 1 });
     expect(rec.body).not.toContain('a@b.com');
+  });
+
+  it('keeps placeholders identical across restarts by reusing the stored redaction key', () => {
+    const file = path.join(dir, 'redaction.key');
+    const placeholder = loadRedactor(file).placeholderFor(MASK_KIND.email, 'a@b.com');
+    expect(loadRedactor(file).placeholderFor(MASK_KIND.email, 'a@b.com')).toBe(placeholder);
+    expect(Buffer.from(fs.readFileSync(file, 'utf8'), 'base64')).toHaveLength(32);
+  });
+
+  it('replaces a malformed redaction key file with a fresh key', () => {
+    const file = path.join(dir, 'redaction.key');
+    fs.writeFileSync(file, 'not-a-key');
+    const placeholder = loadRedactor(file).placeholderFor(MASK_KIND.email, 'a@b.com');
+    expect(placeholder).toMatch(/^\{\{EMAIL_[0-9a-f]{8}\}\}$/);
+    expect(Buffer.from(fs.readFileSync(file, 'utf8'), 'base64')).toHaveLength(32);
   });
 
   it('holds a request back instead of sending a blocked value', async () => {

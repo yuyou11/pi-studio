@@ -56,6 +56,8 @@ export const appUserProfileFile = (dataDir: string) => path.join(dataDir, 'user.
 export const appRequestLogDir = (dataDir: string) => path.join(dataDir, 'request-log');
 /** The request hook's own settings. */
 export const appRequestHookFile = (dataDir: string) => path.join(dataDir, 'request-hook.json');
+/** The key that keeps privacy-masking placeholders stable across app restarts (see `request-hook/redact.ts`). */
+export const appRedactorKeyFile = (dataDir: string) => path.join(dataDir, 'redaction.key');
 /** Desktop plugins: on/off and the permissions the user agreed to, by plugin id (see `@shared/protocol`). */
 export const appPluginsFile = (dataDir: string) => path.join(dataDir, 'plugins.json');
 /** Plugin packages this app wrote itself (`pidesk_plugin_create`); installed as local pi packages. */

@@ -55,7 +55,7 @@ export function contains(root: string, target: string): boolean {
 }
 
 /** One path-looking token of a command as an absolute path, or null when it names nothing real. */
-function resolveToken(token: string, cwd: string): string | null {
+export function resolvePathToken(token: string, cwd: string): string | null {
   let rest = token;
   if (rest.startsWith('~')) {
     if (!/^~(?:[\\/]|$)/.test(rest)) return null;
@@ -81,15 +81,32 @@ function resolveToken(token: string, cwd: string): string | null {
   return null;
 }
 
-/** Every place a shell command names, as absolute paths. A script that picks its own paths cannot be seen. */
-export function commandPaths(command: string, cwd: string, readOnly: boolean): string[] {
-  const found: string[] = [];
+/** A path-looking token together with the span it occupies in the command text. */
+export interface CommandPathHit {
+  path: string;
+  /** Index of the token text (without boundary or trailing punctuation); -1 for synthetic hits. */
+  start: number;
+  end: number;
+}
+
+/** Every place a shell command names, with its position in the command. A script that picks its own paths cannot be seen. */
+export function commandPathHits(command: string, cwd: string, readOnly: boolean): CommandPathHit[] {
+  const found: CommandPathHit[] = [];
   for (const match of command.matchAll(PATH_TOKEN)) {
-    const abs = resolveToken(match[1].replace(/[.:]+$/, ''), cwd);
-    if (abs) found.push(abs);
+    const raw = match[1];
+    const token = raw.replace(/[.:]+$/, '');
+    const abs = resolvePathToken(token, cwd);
+    if (!abs) continue;
+    const start = (match.index ?? 0) + match[0].length - raw.length;
+    found.push({ path: abs, start, end: start + token.length });
   }
-  if (!readOnly && TEMP_MAKERS.test(command)) found.push(os.tmpdir());
+  if (!readOnly && TEMP_MAKERS.test(command)) found.push({ path: os.tmpdir(), start: -1, end: -1 });
   return found;
+}
+
+/** Every place a shell command names, as absolute paths. */
+export function commandPaths(command: string, cwd: string, readOnly: boolean): string[] {
+  return commandPathHits(command, cwd, readOnly).map((hit) => hit.path);
 }
 
 const folderOf = (p: string) => {

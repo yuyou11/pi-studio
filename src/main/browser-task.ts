@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { NativeImage, WebContents } from 'electron';
 import { Check } from 'typebox/value';
+import { BrowserTaskCommand } from '@shared/browser-task-schema';
 import {
   browserTaskPartition,
   browserTaskUrl,
-  BrowserTaskCommand,
   type BrowserTaskContentFormat,
   type BrowserTaskDecision,
   type BrowserTaskDialog,

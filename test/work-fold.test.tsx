@@ -6,7 +6,7 @@ import type { SessionMeta } from '@shared/protocol';
 import { TASK_NOTIFICATION_TYPE } from '@shared/task-message';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { Transcript } from '@/components/thread/Transcript';
-import { emptySession, replay } from '@/store/transcript';
+import { addUiRequest, applyPiEvent, emptySession, replay, settle } from '@/store/transcript';
 import { setApp, useApp } from '@/store/app';
 import type { SessionView } from '@/store/types';
 
@@ -281,6 +281,130 @@ it('folds background task starts and finishes with the following reply', () => {
 
   fireEvent.click(finished);
   expect(screen.getByText('Background task finished: Build')).toBeTruthy();
+});
+
+it('folds work before a question card and keeps the fold toggle working', () => {
+  const session = emptySession(meta);
+  session.loaded = true;
+  replay(
+    session,
+    [
+      { role: 'user', content: 'Ask me' },
+      {
+        role: 'assistant',
+        content: [{ type: 'thinking', thinking: 'Check first' }, runCall('bash-1', 'npm test')],
+      },
+      result('bash-1', 'bash'),
+    ],
+    'normal',
+    true,
+  );
+  addUiRequest(
+    session,
+    {
+      id: 'q-1',
+      kind: 'questions',
+      toolCallId: 'ask-1',
+      title: 'Which one?',
+      questions: [
+        { question: 'Which one?', header: 'Choice', multiSelect: false, options: [{ label: 'A' }, { label: 'B' }] },
+      ],
+    },
+    'normal',
+  );
+  show(session);
+
+  const button = screen.getByRole('button', { name: '1 thinking round · 1 command' });
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  expect(session.items.some((item) => item.kind === 'ask')).toBe(true);
+  fireEvent.click(button);
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByRole('button', { name: 'Thought · Check first' })).toBeTruthy();
+});
+
+it('folds work before an approval card', () => {
+  const session = emptySession(meta);
+  session.loaded = true;
+  replay(
+    session,
+    [
+      { role: 'user', content: 'Write it' },
+      {
+        role: 'assistant',
+        content: [{ type: 'thinking', thinking: 'Need permission' }, readCall('read-1', 'src/a.ts')],
+      },
+      result('read-1', 'read'),
+    ],
+    'normal',
+    true,
+  );
+  addUiRequest(session, { id: 'p-1', kind: 'permission', toolCallId: 'write-1', title: 'Write src/a.ts' }, 'normal');
+  show(session);
+
+  const button = screen.getByRole('button', { name: '1 thinking round · 1 file read' });
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.getByText('Write src/a.ts')).toBeTruthy();
+});
+
+it('folds work when the user stops the turn', () => {
+  const session = emptySession({ ...meta });
+  session.loaded = true;
+  applyPiEvent(session, { type: 'agent_start' }, 'normal');
+  applyPiEvent(session, { type: 'message_start', message: { role: 'assistant' } }, 'normal');
+  applyPiEvent(session, { type: 'message_update', assistantMessageEvent: { type: 'thinking_start' } }, 'normal');
+  applyPiEvent(
+    session,
+    { type: 'message_update', assistantMessageEvent: { type: 'thinking_delta', delta: 'Inspecting before stopping' } },
+    'normal',
+  );
+  applyPiEvent(
+    session,
+    { type: 'tool_execution_start', toolCallId: 'bash-1', toolName: 'bash', args: { command: 'npm test' } },
+    'normal',
+  );
+  applyPiEvent(
+    session,
+    { type: 'tool_execution_end', toolCallId: 'bash-1', toolName: 'bash', result: { content: 'out' } },
+    'normal',
+  );
+  applyPiEvent(
+    session,
+    {
+      type: 'message_end',
+      message: { role: 'assistant', content: [], stopReason: 'aborted', usage: { output: 10 } },
+    },
+    'normal',
+  );
+  settle(session, true, 'normal');
+  show(session);
+
+  const button = screen.getByRole('button', { name: '1 thinking round · 1 command' });
+  expect(button.getAttribute('aria-expanded')).toBe('false');
+  expect(screen.getByText('Interrupted · tell Pi-studio what to do next')).toBeTruthy();
+  fireEvent.click(button);
+  expect(button.getAttribute('aria-expanded')).toBe('true');
+  expect(screen.getByRole('button', { name: 'Thought · Inspecting before stopping' })).toBeTruthy();
+});
+
+it('folds work for a turned stopped before it was reloaded', () => {
+  const session = emptySession({ ...meta });
+  session.loaded = true;
+  replay(
+    session,
+    [
+      { role: 'user', content: 'Stop' },
+      {
+        role: 'assistant',
+        stopReason: 'aborted',
+        content: [{ type: 'thinking', thinking: 'Work before stopping' }, readCall('read-1', 'src/a.ts')],
+      },
+      result('read-1', 'read'),
+    ],
+    'normal',
+  );
+  show(session);
+
+  expect(screen.getByRole('button', { name: '1 thinking round · 1 file read' })).toBeTruthy();
 });
 
 it('keeps a trailing background task notice visible without a following reply', () => {

@@ -17,6 +17,7 @@ import type {
 import type { PeerMessage } from '@shared/peer-message';
 import type { PreviewProblem, XlsxChunk, XlsxSheetMeta } from '@shared/preview';
 import type { PrEvent } from '@shared/pr-event';
+import type { TurnUsage } from '@shared/usage';
 import type { Todo } from '@shared/todo-message';
 import type { TaskNotification } from '@shared/task-message';
 import type { ToolState } from '@/lib/tools';
@@ -138,7 +139,14 @@ export type Item =
       status: 'unconfirmed' | 'queued' | 'sent' | 'failed';
       error?: string;
     }
-  | { kind: 'note'; key: string; text: string; level?: 'error' }
+  | {
+      kind: 'note';
+      key: string;
+      text: string;
+      level?: 'error';
+      /** Explicit fold choice for the tool groups before this note. */
+      workOpen?: boolean;
+    }
   | ToolGroupItem
   | WorkFoldItem
   | { kind: 'todos'; key: string; items: Todo[] }
@@ -151,6 +159,8 @@ export type Item =
       commandSummary?: string;
       allowAlways?: boolean;
       resolved: string | null;
+      /** Explicit fold choice for the tool groups before this approval card. */
+      workOpen?: boolean;
     }
   | {
       kind: 'ask';
@@ -160,6 +170,8 @@ export type Item =
       resolved: string | null;
       answers?: QuestionAnswer[];
       /** Set for `pidesk_ask_question`, whose card starts at the tool call. */ toolCallId?: string;
+      /** Explicit fold choice for the tool groups before this question card. */
+      workOpen?: boolean;
     }
   | {
       kind: 'plan';
@@ -169,9 +181,18 @@ export type Item =
       md: string;
       requestId: string | null;
       resolved: string | null;
+      /** Explicit fold choice for the tool groups before this plan card. */
+      workOpen?: boolean;
     }
   /** Tasks the agent suggests; what the user did with each lives in `meta.suggestions`. */
-  | { kind: 'suggest'; key: string; toolCallId: string; tasks: SpawnTask[] }
+  | {
+      kind: 'suggest';
+      key: string;
+      toolCallId: string;
+      tasks: SpawnTask[];
+      /** Explicit fold choice for the tool groups before this suggestion card. */
+      workOpen?: boolean;
+    }
   /**
    * A compaction checkpoint: the summary is what the model keeps, and the messages above it are
    * the history it replaces. Those start hidden behind "show earlier messages".
@@ -210,7 +231,20 @@ export type Item =
     }
   /** A turn the PR watcher started: shown as an incoming event, never as something the user typed. */
   | { kind: 'prEvent'; key: string; event: PrEvent; at: number }
-  | { kind: 'foot'; key: string; t: number; usage?: string; deliverables?: FileOutput[] };
+  | {
+      kind: 'foot';
+      key: string;
+      t: number;
+      /** Compact one-line summary kept for channels and simple views (`24s · 200 tokens`). */
+      usage?: string;
+      /** Per-turn token breakdown behind the footer's usage stats popover. */
+      turnUsage?: TurnUsage;
+      /** The turn ended because the user stopped it. */
+      aborted?: boolean;
+      /** Explicit fold choice for the tool groups before this stopped turn's footer. */
+      workOpen?: boolean;
+      deliverables?: FileOutput[];
+    };
 
 export type ItemOf<K extends Item['kind']> = Extract<Item, { kind: K }>;
 
@@ -308,6 +342,8 @@ export interface SessionView {
   t0: number;
   /** Output tokens emitted during this turn, reconciled with the provider's final usage when available. */
   tokens: number;
+  /** Provider-reported usage of the current live turn; attached to the foot item when it settles. */
+  turnUsage: TurnUsage;
   /** Visible output tokens emitted during assistant streams in this turn. */
   streamTokens: number;
   /** Milliseconds spent in assistant thinking/text streams during this turn. */

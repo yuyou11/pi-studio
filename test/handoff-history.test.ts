@@ -5,7 +5,7 @@ import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { HANDOFF_CUSTOM_TYPE } from '../src/shared/idle-reset';
 import { dropContextAbove, omittedMessages } from '../src/agent/hub';
 import { displayProjection } from '../src/agent/session-compaction';
-import { declaredCacheMinutes } from '../src/agent/handoff';
+import { declaredCacheMinutes, warmedCacheMinutes } from '../src/agent/handoff';
 
 const user = (text: string) => ({ role: 'user' as const, content: text, timestamp: Date.now() });
 
@@ -124,6 +124,38 @@ describe('declaredCacheMinutes', () => {
       }),
       undefined,
     );
+  });
+});
+
+describe('warmedCacheMinutes', () => {
+  // Opus prices: a 10k prompt is too small for the warmer to pay for itself, 300k is large enough.
+  const model = {
+    provider: 'anthropic',
+    id: 'claude-opus-4',
+    api: 'anthropic-messages',
+    cost: { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 },
+    promptCache: { short: 300, long: 3600 },
+  } as Parameters<typeof warmedCacheMinutes>[0];
+
+  it('extends the cache lifetime while pi keeps warming the entry in idle mode', () => {
+    assert.equal(warmedCacheMinutes(model, 300_000, { mode: 'idle' }), 30);
+  });
+
+  it('does not extend when warming is off, uneconomic, or the request cannot be replayed', () => {
+    assert.equal(warmedCacheMinutes(model, 300_000, { mode: 'off' }), undefined);
+    assert.equal(warmedCacheMinutes(model, 300_000, { mode: 'streaming' }), undefined);
+    assert.equal(warmedCacheMinutes(model, 10_000, { mode: 'idle' }), undefined);
+    assert.equal(warmedCacheMinutes(model, 300_000, { mode: 'idle', reasoning: true }), undefined);
+  });
+
+  it('does not extend a route that declares no prompt cache lifetime', () => {
+    const deepseek = {
+      provider: 'deepseek',
+      id: 'deepseek-flash',
+      api: 'openai-completions',
+      cost: { input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0 },
+    } as Parameters<typeof warmedCacheMinutes>[0];
+    assert.equal(warmedCacheMinutes(deepseek, 300_000, { mode: 'idle' }), undefined);
   });
 });
 

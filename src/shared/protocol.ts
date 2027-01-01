@@ -373,7 +373,15 @@ export interface AgentMessage {
   timestamp?: number;
   stopReason?: string;
   errorMessage?: string;
-  usage?: { input?: number; output?: number; [key: string]: unknown };
+  provider?: string;
+  model?: string;
+  usage?: {
+    input?: number;
+    output?: number;
+    cacheRead?: number;
+    cacheWrite?: number;
+    [key: string]: unknown;
+  };
   toolCallId?: string;
   toolName?: string;
   details?: any;

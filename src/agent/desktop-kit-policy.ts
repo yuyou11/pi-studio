@@ -1,11 +1,11 @@
 // Command safety policy for the desktop kit: which tools are read-only, which shell
 // commands are harmless inspection, and which need a permission decision.
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import type { SessionKind } from '@shared/protocol';
 import { TODO_TOOL } from '@shared/todo-message';
 import { PERSONA_MANAGE_TOOL } from '@shared/personas';
 import { KB_LIST_TOOL, KB_SEARCH_TOOL } from '@shared/knowledge';
-import { commandPaths, contains } from './work-scope';
+import { commandPathHits, contains, resolvePathToken } from './work-scope';
 
 export const READ_ONLY_TOOLS = new Set([
   'read',
@@ -47,19 +47,171 @@ export const READ_PATH_TOOL_NAMES: ReadonlySet<string> = new Set(['read', 'grep'
 export const PATH_TOOL_NAMES = new Set([...READ_PATH_TOOL_NAMES, 'edit', 'write']);
 
 /** Relative path-looking tokens in a shell command, for the protected-path gate. */
-const RELATIVE_PATH_TOKEN = /(?:^|[\s"'=(<>|;&,])((?:\.{1,2}[\\/]|[A-Za-z0-9_@%+.-]+[\\/])[^\s"'<>|;&)(,]*)/g;
+const RELATIVE_PATH_TOKEN = /(?:^|[\s"'=(<>|;&,])((?:\.{1,2}[\\/]|[\p{L}\p{N}_@%+.*?[\]{}-]+[\\/])[^\s"'<>|;&)(,]*)/gu;
 
-/** True when a path is inside a protected folder, or is a folder containing one (a recursive search would enter it). */
-export function overlapsProtected(path: string, roots: readonly string[]): boolean {
-  return roots.some((root) => contains(root, path) || contains(path, root));
+/** Characters that make a shell word a glob pattern rather than one concrete path. */
+const GLOB_CHAR = /[*?[\]{}]/;
+
+/** A boundary between a path and prose inside the same quoted message. */
+const PROSE_BOUNDARY = /[\s.,;:!?|]/;
+
+/**
+ * Shells and script runners whose quoted argument is code, not prose. Prose detection stays off for
+ * these: `bash -c "rm /path"` mentions the path with a space in front, and is still a command.
+ */
+const EVAL_COMMAND =
+  /\b(?:(?:ba|da|z|k|fi)?sh\s+-\w*c\w*\b|\beval\b|\b(?:python[\d.]*|pypy[\d.]*|node|nodejs|deno|bun|perl|ruby|php|lua|awk|gawk|mawk|nawk)\b[^|;&\n]*?\s(?:--eval\b|-[A-Za-z]*[cer]\b)|\b(?:powershell|pwsh)(?:\.exe)?\b[^|;&\n]*?\s-(?:command|c)\b|\bcmd(?:\.exe)?\s+\/[ck]\b)/i;
+
+/**
+ * True when a path is a protected folder or lies inside one. Folders above a protected folder are not
+ * themselves protected: commands mention `~`, `/home` and other ancestors all the time, and blocking them
+ * made ordinary shell work impossible. Destructive work above the knowledge bases is a normal permission
+ * decision, not a knowledge-base path hit.
+ */
+export function insideProtected(path: string, roots: readonly string[]): boolean {
+  return roots.some((root) => contains(root, path));
+}
+
+/** Inner content spans of the single- and double-quoted strings in a shell command. */
+interface QuoteRange {
+  start: number;
+  end: number;
+}
+
+function quotedRanges(command: string): QuoteRange[] {
+  const ranges: QuoteRange[] = [];
+  let quote: '"' | "'" | null = null;
+  let start = 0;
+  for (let i = 0; i < command.length; i += 1) {
+    const ch = command[i]!;
+    if (quote === null) {
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+        start = i + 1;
+      }
+    } else if (quote === '"' && ch === '\\') {
+      i += 1;
+    } else if (ch === quote) {
+      ranges.push({ start, end: i });
+      quote = null;
+    }
+  }
+  return ranges;
+}
+
+/**
+ * True when a path token is only part of a quoted sentence (`git commit -m "moved ~/x/docs"`): the
+ * quote holds more text and the token touches a space or punctuation. A quoted argument that is the
+ * path itself (`rm "~/x/docs"`) is an operand and never prose.
+ */
+function embeddedInProse(ranges: readonly QuoteRange[], command: string, start: number, end: number): boolean {
+  for (const range of ranges) {
+    if (start < range.start || end > range.end) continue;
+    const before = start > range.start ? command[start - 1] : undefined;
+    const after = end < range.end ? command[end] : undefined;
+    if (before === undefined && after === undefined) return false;
+    return Boolean(
+      (before !== undefined && PROSE_BOUNDARY.test(before)) || (after !== undefined && PROSE_BOUNDARY.test(after)),
+    );
+  }
+  return false;
+}
+
+/** Quoted arguments that are a single path with spaces in it, which word tokenizers split apart. */
+function quotedPathTargets(ranges: readonly QuoteRange[], command: string, base: string): string[] {
+  const targets: string[] = [];
+  for (const range of ranges) {
+    const value = command.slice(range.start, range.end).trim();
+    if (!value || !/\s/.test(value)) continue;
+    if (!/^(?:~|\/|\.{1,2}[\\/]|[A-Za-z]:[\\/]|\$\{?[A-Z]+\}?)/.test(value)) continue;
+    if (value.includes('://')) continue;
+    const abs = resolvePathToken(value, base);
+    if (abs) targets.push(abs);
+  }
+  return targets;
+}
+
+/** Convert one glob segment to a regular expression body (`*`, `?`, `[...]`, `{a,b}`). */
+function globSource(pattern: string): string {
+  let source = '';
+  for (let i = 0; i < pattern.length; i += 1) {
+    const ch = pattern[i]!;
+    if (ch === '*') source += '.*';
+    else if (ch === '?') source += '.';
+    else if (ch === '[') {
+      const close = pattern.indexOf(']', i + 1);
+      if (close === -1) {
+        source += '\\[';
+      } else {
+        const body = pattern
+          .slice(i + 1, close)
+          .replace(/!/g, '^')
+          .replace(/\\/g, '\\\\');
+        source += `[${body}]`;
+        i = close;
+      }
+    } else if (ch === '{') {
+      const close = pattern.indexOf('}', i + 1);
+      if (close === -1) {
+        source += '\\{';
+      } else {
+        const options = pattern.slice(i + 1, close).split(',');
+        source += `(?:${options.map((option) => globSource(option)).join('|')})`;
+        i = close;
+      }
+    } else {
+      source += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+  }
+  return source;
+}
+
+/** Match one path segment against a glob segment; `*` and `?` never match a leading dot. */
+function globSegmentMatch(pattern: string, value: string): boolean {
+  if (!GLOB_CHAR.test(pattern)) return pattern === value;
+  if (value.startsWith('.') && !pattern.startsWith('.')) return false;
+  return new RegExp(`^${globSource(pattern)}$`).test(value);
+}
+
+/**
+ * True when a shell glob could match the protected folder itself or something inside it, so a
+ * command like `rm -rf ~/.pi-desktop/knowledge*` cannot bypass the gate by not spelling the folder.
+ */
+export function globTouchesProtected(pattern: string, root: string): boolean {
+  const segments = resolve(pattern).split(sep).filter(Boolean);
+  const rootSegments = resolve(root).split(sep).filter(Boolean);
+  const shared = Math.min(segments.length, rootSegments.length);
+  for (let i = 0; i < shared; i += 1) {
+    const segment = segments[i]!;
+    const actual = rootSegments[i]!;
+    if (segment === '**') return true;
+    if (!globSegmentMatch(segment, actual)) return false;
+  }
+  // Every shared segment matched; whatever the pattern still covers lies in or above the folder.
+  return true;
+}
+
+/** A shell target hits a protected folder: it is inside one, or a glob that could cover it. */
+export function shellTargetTouchesProtected(target: string, roots: readonly string[]): boolean {
+  return roots.some((root) => contains(root, target) || (GLOB_CHAR.test(target) && globTouchesProtected(target, root)));
 }
 
 /** Paths a shell command can reach, including plain relative paths `commandPaths` does not keep. */
 export function commandPathTargets(command: string, base: string): string[] {
-  const targets = commandPaths(command, base, true);
+  const ranges = quotedRanges(command);
+  const targets = quotedPathTargets(ranges, command, base);
+  // Inside a quoted message of an ordinary command a path is text; inside an eval it is still code.
+  const skipProse = !EVAL_COMMAND.test(command);
+  for (const hit of commandPathHits(command, base, true)) {
+    if (hit.start >= 0 && skipProse && embeddedInProse(ranges, command, hit.start, hit.end)) continue;
+    targets.push(hit.path);
+  }
   for (const match of command.matchAll(RELATIVE_PATH_TOKEN)) {
-    const token = match[1].replace(/[.:]+$/, '');
+    const raw = match[1];
+    const token = raw.replace(/[.:]+$/, '');
     if (!token || token.startsWith('~') || token.includes('://')) continue;
+    const start = (match.index ?? 0) + match[0].length - raw.length;
+    if (skipProse && embeddedInProse(ranges, command, start, start + token.length)) continue;
     targets.push(resolve(base, token));
   }
   return targets;

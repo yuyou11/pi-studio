@@ -1,8 +1,11 @@
 // Privacy masking for a model request: secrets, personal data and the user's own words leave this computer as
 // placeholders such as `{{API_KEY_3fa9c01b}}`, and `restore` puts them back in the reply. The values stay in memory.
 // A placeholder is the kind plus eight hex characters of a keyed hash, so a value gets the same placeholder every time
-// and the conversation (and the vendor's prompt cache) reads the same turn after turn.
+// and the conversation (and the vendor's prompt cache) reads the same turn after turn. The key is kept in the app
+// data folder, so a resumed conversation keeps its placeholders (and its cached prefix) across app restarts too.
 import { createHmac, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import {
   MASK_ACTION,
   MASK_KIND,
@@ -194,10 +197,13 @@ const FREE_KEYS = new Set(['input', 'arguments', 'args', 'functionCall', 'functi
 
 type Entry = { kind: MaskKind; value: string; placeholder: string };
 
+const REDACTOR_KEY_BYTES = 32;
+
 /** The values masked since the app started, shared by every request so a placeholder means one value. */
 export class Redactor {
-  private readonly key = randomBytes(32);
   private readonly values = new Map<string, Entry>();
+
+  constructor(private readonly key: Buffer = randomBytes(REDACTOR_KEY_BYTES)) {}
   private readonly byPlaceholder = new Map<string, Entry>();
   /** Values long enough to match as plain text, longest first. */
   private known: Entry[] = [];
@@ -249,6 +255,28 @@ export class Redactor {
       return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, this.restoreDeep(v)])) as T;
     return value;
   }
+}
+
+/**
+ * The redactor backed by a persisted HMAC key. Keeping the key across runs keeps placeholders (and therefore the
+ * outgoing prompt prefix) identical for a conversation resumed after a restart, so the provider's prompt cache hits.
+ * An unreadable or invalid key file is replaced; a folder that cannot be written falls back to an in-memory key.
+ */
+export function loadRedactor(file: string): Redactor {
+  try {
+    const key = Buffer.from(fs.readFileSync(file, 'utf8').trim(), 'base64');
+    if (key.length === REDACTOR_KEY_BYTES) return new Redactor(key);
+  } catch {
+    // Missing or unreadable: create a new key below.
+  }
+  const key = randomBytes(REDACTOR_KEY_BYTES);
+  try {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, key.toString('base64'), { mode: 0o600 });
+  } catch {
+    // An unwritable data folder keeps placeholders stable for this run only.
+  }
+  return new Redactor(key);
 }
 
 /** One request's masking. Counts what it masked, and what it only found when the kind's action is "warn". */

@@ -10,6 +10,7 @@ import {
   dragCropUnits,
   frameAt,
   idleBreak,
+  idleBreakDelay,
   nextFrameIn,
   poseAnim,
   stripRows,
@@ -21,12 +22,14 @@ import { SHEET_PACKS, type LoadedPetPack } from './packs';
 
 /** The vector skins stand 34px tall; sheet pets are drawn to the same height so both sit on the floor. */
 export const SHEET_HEIGHT = 34;
-/** How long a standing idle pet waits before it diverts itself (blows a spout, looks around). */
-const IDLE_BREAK_MS = { min: 45_000, max: 120_000 } as const;
 
 export interface SheetPetSpriteProps {
   pet: SheetPetDef;
   activity: PetActivity;
+  /** Working/juggling tier from the mood reducer; picks the pack's tier strips. */
+  tier?: number;
+  /** A bonus attention strip (smile-hearts, thumbs-up) chosen when a turn finished. */
+  bonus?: string;
   walking?: boolean;
   /** Off the floor: the pet plays its floating strip (cropped to the body's own bottom). */
   floating?: boolean;
@@ -51,6 +54,8 @@ export function SheetPetSprite(props: SheetPetSpriteProps) {
 function SheetSprite({
   pack,
   activity,
+  tier = 0,
+  bonus,
   walking = false,
   floating = false,
   joy = false,
@@ -63,7 +68,7 @@ function SheetSprite({
 }: SheetPetSpriteProps & { pack: LoadedPetPack }) {
   const idle = pack.animations[pack.states.idle?.[0] ?? 'idle'] ?? Object.values(pack.animations)[0];
   const reduced = useReducedMotion();
-  const [diversion, setDiversion] = useState<string | null>(null);
+  const [diversion, setDiversion] = useState<{ anim: string; ms: number } | null>(null);
   const host = useRef<HTMLDivElement>(null);
   const [onScreen, setOnScreen] = useState(true);
   useEffect(() => {
@@ -83,12 +88,12 @@ function SheetSprite({
   /** Floor shadow under the floating body: cropped off so the body, not the shadow, sits at the floor. */
   const crop = dragCropUnits(pack) * pack.scale * k;
 
-  const pose: PetPose = { activity, walking, joy, tap: tap?.side, sleeping, waking };
+  const pose: PetPose = { activity, tier, bonus, walking, joy, tap: tap?.side, sleeping, waking };
   const name =
     floating && dragName
       ? dragName
       : diversion && activity === 'idle' && !walking && !joy && !tap && !sleeping && !waking
-        ? diversion
+        ? diversion.anim
         : poseAnim(pack, pose);
   const anim = pack.animations[name] ?? idle;
   const w = anim.frameW * k;
@@ -159,18 +164,15 @@ function SheetSprite({
     }
     let timer: ReturnType<typeof setTimeout>;
     const wait = () => {
-      timer = setTimeout(
-        () => {
-          const next = idleBreak(pack);
-          if (!next) return;
-          setDiversion(next);
-          timer = setTimeout(() => {
-            setDiversion(null);
-            wait();
-          }, animDuration(pack.animations[next]));
-        },
-        IDLE_BREAK_MS.min + Math.random() * (IDLE_BREAK_MS.max - IDLE_BREAK_MS.min),
-      );
+      timer = setTimeout(() => {
+        const next = idleBreak(pack);
+        if (!next) return;
+        setDiversion(next);
+        timer = setTimeout(() => {
+          setDiversion(null);
+          wait();
+        }, next.ms);
+      }, idleBreakDelay(pack));
     };
     wait();
     return () => clearTimeout(timer);

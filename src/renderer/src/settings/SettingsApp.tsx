@@ -1,6 +1,6 @@
 // Settings window. Every value comes from the main process (single source of
 // truth), so the main window and this one can never disagree.
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ArchiveRestoreIcon,
   BrainIcon,
@@ -602,7 +602,7 @@ export function SettingsApp() {
       for (const event of events) main.removeEventListener(event, stop);
     };
   }, [jump]);
-  const syncActiveGroup = () => {
+  const syncActiveGroup = useCallback(() => {
     const main = mainRef.current;
     const groups = SECTIONS.find((x) => x.id === section)?.groups;
     if (!main || !groups) return setActiveGroup(null);
@@ -615,8 +615,27 @@ export function SettingsApp() {
     // At the very bottom the last group may be too short to reach the line.
     if (main.scrollTop + main.clientHeight >= main.scrollHeight - 2) current = groups[groups.length - 1].id;
     setActiveGroup(current);
-  };
-  useEffect(syncActiveGroup); // content height changes with settings, so re-check every render (setting the same value is a no-op)
+  }, [section]);
+  // One measurement per frame: scroll events can fire several times a frame, and each measurement
+  // reads layout for the page and every group. Coalescing also merges the post-render check with a
+  // scroll that arrives in the same frame.
+  const groupSyncFrame = useRef<number | null>(null);
+  const scheduleActiveGroupSync = useCallback(() => {
+    if (groupSyncFrame.current !== null) return;
+    groupSyncFrame.current = requestAnimationFrame(() => {
+      groupSyncFrame.current = null;
+      syncActiveGroup();
+    });
+  }, [syncActiveGroup]);
+  useEffect(() => {
+    scheduleActiveGroupSync();
+  }); // content height changes with settings, so re-check after renders (setting the same value is a no-op)
+  useEffect(
+    () => () => {
+      if (groupSyncFrame.current !== null) cancelAnimationFrame(groupSyncFrame.current);
+    },
+    [],
+  );
   const openSection = (id: Section) => {
     setSection(id);
     mainRef.current?.scrollTo({ top: 0 });
@@ -1468,7 +1487,7 @@ export function SettingsApp() {
               })}
             </ul>
           </nav>
-          <main ref={mainRef} onScroll={syncActiveGroup} className="min-w-0 flex-1 overflow-y-auto p-8">
+          <main ref={mainRef} onScroll={scheduleActiveGroupSync} className="min-w-0 flex-1 overflow-y-auto p-8">
             <div
               key={section}
               className="mx-auto max-w-3xl duration-200 fade-in-0 slide-in-from-bottom-1 motion-safe:animate-in"

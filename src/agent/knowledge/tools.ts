@@ -34,10 +34,11 @@ function failure(text: string) {
   return { content: [{ type: 'text' as const, text }], details: undefined, isError: true };
 }
 
-/** One attached base by name or id; naming a base outside the attachment never widens access. */
-function attachedBase(host: KnowledgeToolHost, nameOrId: string): KnowledgeBase | undefined {
+/** One attached base by id or name; an id match wins when two bases share a name. */
+function attachedBase(host: KnowledgeToolHost, idOrName: string): KnowledgeBase | undefined {
   const attached = host.selected();
-  return host.list().find((item) => attached.includes(item.id) && (item.name === nameOrId || item.id === nameOrId));
+  const bases = host.list().filter((item) => attached.includes(item.id));
+  return bases.find((item) => item.id === idOrName) ?? bases.find((item) => item.name === idOrName);
 }
 
 /**
@@ -69,11 +70,10 @@ export function createKnowledgeExtension(host: KnowledgeToolHost): ExtensionFact
         let ids = attached;
         if (base) {
           // Only ever narrow the attached set: naming a base the user did not
-          // attach must not widen the search scope.
-          const match = host
-            .list()
-            .find((item) => attached.includes(item.id) && (item.name === base || item.id === base));
-          if (match) ids = [match.id];
+          // attach must not widen the search scope (or silently search the others).
+          const match = attachedBase(host, base);
+          if (!match) return failure(tr('ag.kbBaseNotFound', { base }));
+          ids = [match.id];
         }
         try {
           const hits = await host.search(ids, query, { signal });
@@ -109,7 +109,10 @@ export function createKnowledgeExtension(host: KnowledgeToolHost): ExtensionFact
           .map(
             (base) =>
               `- ${base.name}: ${base.chunkCount} chunks from ${base.fileCount} files` +
-              (base.lastIndexedAt ? `, indexed ${new Date(base.lastIndexedAt).toISOString()}` : ', not indexed yet'),
+              (base.lastIndexedAt ? `, indexed ${new Date(base.lastIndexedAt).toISOString()}` : ', not indexed yet') +
+              (host.kind() !== 'chat' && base.agentAccess === 'write'
+                ? ', you may add or replace files'
+                : ', read-only for agents'),
           )
           .join('\n');
         return { content: [{ type: 'text' as const, text }], details: undefined };

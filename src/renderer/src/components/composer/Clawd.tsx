@@ -1,25 +1,28 @@
 // Claude Code's pixel mascot. It strolls along the composer's top edge while nothing is
 // happening and acts out what the agent is doing (thinking, editing, running a command…).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { BUILTIN_PETS, DEFAULT_PET_ID, allPets, isSheetPet, type PetDef, type PetSkin } from '@shared/pets';
 import type { MessageKey } from '@shared/i18n';
 import { t as tr } from '@/lib/i18n';
-import { onPetCue, type PetCue } from '@/lib/pet-cue';
+import { onPetCue } from '@/lib/pet-cue';
+import { runningTasks } from '@/lib/agent-tasks';
 import { dragTarget, heldBottom } from '@/pets/drag';
 import { playSound } from '@/lib/sounds';
 import { SheetPetSprite } from '@/pets/SheetPetSprite';
-import { animDuration, type PetTap, type TapSide } from '@/pets/anim';
+import { animDuration, type PetActivity, type PetTap, type TapSide } from '@/pets/anim';
+import { initialPetMood, reducePetMood, samePetMood, type PetEvent, type PetSignals } from '@/pets/mood';
 import { petDisplayScale, sheetPack } from '@/pets/packs';
 import { useReducedMotion } from '@/lib/motion';
 import { cn } from '@/lib/utils';
-import { useApp } from '@/store/app';
+import { useApp, useSessionSummaries } from '@/store/app';
+import { sessionDraftKey, useDrafts } from '@/store/drafts';
 import type { SessionView } from '@/store/types';
 
-export type Mood = 'idle' | 'thinking' | 'typing' | 'running' | 'reading' | 'talking' | 'waiting' | PetCue;
+export type Mood = PetActivity;
 
-/** What the pet should be doing for this session right now. */
+/** What this session is doing on its own right now (the mood reducer adds global tiers and flashes). */
 export function moodOf(s: SessionView | undefined): Mood {
-  if (s?.compacting) return 'thinking';
+  if (s?.compacting) return 'sweeping';
   if (!s?.running) return 'idle';
   if (s.waiting) return 'waiting';
   for (let i = s.items.length - 1; i >= 0; i--) {
@@ -42,6 +45,24 @@ function toolMood(kind: string): Mood {
   return 'running';
 }
 
+/** The vector skins only have CSS for the original moods; map the new states onto them. */
+const VECTOR_MOOD: Record<PetActivity, string> = {
+  idle: 'idle',
+  thinking: 'thinking',
+  typing: 'typing',
+  running: 'running',
+  reading: 'reading',
+  talking: 'talking',
+  working: 'typing',
+  juggling: 'running',
+  sweeping: 'thinking',
+  waiting: 'waiting',
+  carrying: 'running',
+  done: 'done',
+  attention: 'done',
+  error: 'error',
+};
+
 /** Sprite units are 1.727px wide at size 1; the viewBox is symmetric around the body so mirroring it keeps the body put. */
 const UNIT = 38 / 22;
 const SPRITE_UNITS = 38;
@@ -54,9 +75,8 @@ const DRAG_THRESHOLD = 3; // px of pointer travel before a press becomes a drag
 const JOY_MS = 1400; // how long a double-click reaction lasts
 /** After a poke strip ends, how long the pet stays put before it may wander off again. */
 const POKE_REST_MS = 1000;
-const CUE_MS = 1800; // how long the pet reacts to a finished turn or an error
-const SLEEP_AFTER_MS = 60_000; // quiet time before a sprite-sheet skin falls asleep
-const WAKE_MS = 1600; // how long the waking strip plays before the mood takes over
+const SLEEP_AFTER_MS = 60_000; // fallback quiet time before a sprite-sheet skin falls asleep
+const WAKE_MS = 1600; // fallback length of the waking strip before the mood takes over
 const GRAVITY = 1400; // px per second squared
 const JUMP_ARC = 12; // px it clears a ledge by at the top of a hop
 const MAX_JUMP = 140; // px: a ledge taller than this is a wall
@@ -412,6 +432,8 @@ function MonitorProp() {
 export function PetSprite({
   pet,
   mood = 'idle',
+  tier = 0,
+  bonus,
   walking = false,
   floating = false,
   joy = false,
@@ -423,6 +445,10 @@ export function PetSprite({
 }: {
   pet: PetSkin;
   mood?: Mood;
+  /** Working/juggling tier from the mood reducer. */
+  tier?: number;
+  /** Bonus attention strip chosen for a finished turn. */
+  bonus?: string;
   walking?: boolean;
   /** Off the floor: dangles the legs (vector skin) or floats it (sheet skin). */
   floating?: boolean;
@@ -440,6 +466,8 @@ export function PetSprite({
       <SheetPetSprite
         pet={pet}
         activity={mood}
+        tier={tier}
+        bonus={bonus}
         walking={walking}
         floating={floating}
         joy={joy}
@@ -453,7 +481,13 @@ export function PetSprite({
     );
   return (
     <svg
-      className={cn('clawd', `mood-${mood}`, walking && 'walking', floating && 'held', joy && 'joy')}
+      className={cn(
+        'clawd',
+        `mood-${VECTOR_MOOD[mood] ?? 'idle'}`,
+        walking && 'walking',
+        floating && 'held',
+        joy && 'joy',
+      )}
       // Inline size: the settings tiles' toggle buttons force `svg` to 1rem unless the size is set on the element itself.
       style={{ transform: `scaleX(${facing})`, width: PET_W * size, height: 34 * size }}
       viewBox={`-8 -6 ${SPRITE_UNITS} 20`}
@@ -542,6 +576,64 @@ export function Clawd({ mood }: { mood: Mood }) {
   const custom = useApp((s) => s.settings.pets);
   const pet = allPets(custom).find((p) => p.id === skin) ?? BUILTIN_PETS.find((p) => p.id === DEFAULT_PET_ID)!;
   const pos = useRef<HTMLDivElement>(null);
+  const sessionId = useApp((s) => s.current);
+  const running = useApp((s) => (sessionId ? !!s.sessions[sessionId]?.running : false));
+  const compacting = useApp((s) => (sessionId ? !!s.sessions[sessionId]?.compacting : false));
+  const waiting = useApp((s) => (sessionId ? !!s.sessions[sessionId]?.waiting : false));
+  const stopping = useApp((s) => (sessionId ? !!s.sessions[sessionId]?.stopping : false));
+  const subagents = useApp((s) => {
+    const view = sessionId ? s.sessions[sessionId] : undefined;
+    return view ? runningTasks(view).length : 0;
+  });
+  const summaries = useSessionSummaries();
+  const runningIds = useMemo(
+    () => summaries.filter((item) => item.running && !item.meta.archived).map((item) => item.meta.id),
+    [summaries],
+  );
+  const draftKey = sessionId ? sessionDraftKey(sessionId) : null;
+  const carrying = useDrafts((s) => (draftKey ? (s.drafts[draftKey]?.preparing ?? 0) : 0)) > 0;
+  const pack = isSheetPet(pet) ? sheetPack(pet) : undefined;
+  const signals: PetSignals = useMemo(
+    () => ({
+      focusId: sessionId ?? undefined,
+      running,
+      compacting,
+      waiting,
+      stopping,
+      activity: mood,
+      subagents,
+      runningSessions: runningIds.length + (running && !(sessionId && runningIds.includes(sessionId)) ? 1 : 0),
+      runningIds,
+      carrying,
+    }),
+    [sessionId, running, compacting, waiting, stopping, mood, subagents, runningIds, carrying],
+  );
+  const [moodState, setMoodState] = useState(() => initialPetMood(Date.now()));
+  const pendingEvents = useRef<PetEvent[]>([]);
+  const [petTick, setPetTick] = useState(0);
+  useEffect(() => {
+    const off = onPetCue((cue) => {
+      pendingEvents.current.push({ kind: cue.kind, sessionId: cue.sessionId, at: Date.now() });
+      setPetTick((n) => n + 1);
+    });
+    return off;
+  }, []);
+  useEffect(() => {
+    const events = pendingEvents.current;
+    pendingEvents.current = [];
+    setMoodState((prev) => {
+      const next = reducePetMood(prev, signals, events, Date.now(), pack);
+      return samePetMood(prev, next) ? prev : next;
+    });
+  }, [signals, pack, petTick]);
+  useEffect(() => {
+    const at = moodState.next;
+    if (!at) return;
+    const timer = setTimeout(() => setPetTick((n) => n + 1), Math.max(1, at - Date.now() + 2));
+    return () => clearTimeout(timer);
+  }, [moodState.next, petTick]);
+  const shown = moodState.shown;
+  const bonus = moodState.flash?.kind === 'attention' ? moodState.flash.bonus : undefined;
   // Sheet skins doze off when the session has been quiet, like the packs do on a phone; a vector skin
   // has no sleeping pose, so it stays awake. Both sleeping and being petted pause the patrol instead of
   // letting the pet walk (or sleepwalk) around the composer.
@@ -551,26 +643,27 @@ export function Clawd({ mood }: { mood: Mood }) {
   /** A poke stops the walk it interrupted, and the pet stays put until one second after the strip ends. */
   const [resting, setResting] = useState(false);
   const restTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const patrol = usePatrol(enabled, mood !== 'idle', asleep || resting, track, pos, petDisplayScale(pet));
+  const patrol = usePatrol(enabled, shown !== 'idle', asleep || resting, track, pos, petDisplayScale(pet));
   useEffect(() => {
-    if (!dozes || mood !== 'idle' || patrol.held) {
+    if (!dozes || shown !== 'idle' || patrol.held) {
       setAsleep(false);
       return;
     }
-    const timer = setTimeout(() => setAsleep(true), SLEEP_AFTER_MS);
+    const timer = setTimeout(() => setAsleep(true), pack?.sleep?.afterMs ?? SLEEP_AFTER_MS);
     return () => clearTimeout(timer);
     // `asleep` re-arms the timer: a pet poked awake dozes off again after the next quiet spell.
-  }, [dozes, mood, patrol.held, asleep]);
+  }, [dozes, shown, patrol.held, asleep, pack]);
+  const wakeMs = pack?.timings?.wakeMs ?? WAKE_MS;
   const wasAsleep = useRef(false);
   useEffect(() => {
     if (wasAsleep.current && !asleep) {
       setWaking(true);
-      const timer = setTimeout(() => setWaking(false), WAKE_MS);
+      const timer = setTimeout(() => setWaking(false), wakeMs);
       wasAsleep.current = asleep;
       return () => clearTimeout(timer);
     }
     wasAsleep.current = asleep;
-  }, [asleep]);
+  }, [asleep, wakeMs]);
   const press = useRef<{
     startX: number;
     startY: number;
@@ -592,19 +685,6 @@ export function Clawd({ mood }: { mood: Mood }) {
     },
     [],
   );
-  const [cue, setCue] = useState<PetCue | null>(null);
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout>;
-    const off = onPetCue((c) => {
-      clearTimeout(timer);
-      setCue(c);
-      timer = setTimeout(() => setCue(null), CUE_MS);
-    });
-    return () => {
-      off();
-      clearTimeout(timer);
-    };
-  }, []);
   // How far above the input box the docked card's top edge is (0 when nothing is docked).
   // Written straight to the style: while the card animates this runs every frame, and a React render per frame makes the pet stutter.
   useEffect(() => {
@@ -772,7 +852,9 @@ export function Clawd({ mood }: { mood: Mood }) {
         )}
         <PetSprite
           pet={pet}
-          mood={walking || !arrived ? 'idle' : (cue ?? mood)}
+          mood={walking || !arrived ? 'idle' : shown}
+          tier={moodState.tier}
+          bonus={bonus}
           walking={walking}
           floating={floating}
           joy={joy}

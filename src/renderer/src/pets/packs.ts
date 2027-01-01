@@ -24,6 +24,17 @@ export interface PetAnim {
   /** Data URL of the whole strip; set here, not read from pack.json. */
   src: string;
 }
+export interface PetTier {
+  min: number;
+  anim: string;
+}
+
+export interface PetIdleAnim {
+  anim: string;
+  ms: number;
+  weight?: number;
+}
+
 export interface PetPack {
   id: string;
   name: string;
@@ -52,7 +63,19 @@ export interface PetPack {
   };
   /** Agent states the pack knows how to show, in the pack's own vocabulary. */
   states: Record<string, string[]>;
-  idlePool: { everyMs: { mean: number; min: number; max: number }; anims: { anim: string; ms: number }[] };
+  /** Alternate strips for a state by how many things run at once (working 1–3, juggling 1–2). */
+  tiers?: Record<string, PetTier[]>;
+  /** Occasional variations of a state, picked with `chance` on entry (attention's bonus reactions). */
+  bonus?: Record<string, { anims: string[]; chance: number }>;
+  /** Clawd-on-Desk timings: minimum hold of a state, its natural return, and the waking strip's length (ms). */
+  timings?: {
+    minDisplay?: Record<string, number>;
+    autoReturn?: Record<string, number>;
+    wakeMs?: number;
+  };
+  /** How long the pet waits with nothing to do before dozing off. */
+  sleep?: { afterMs?: number };
+  idlePool: { everyMs: { mean: number; min: number; max: number }; anims: PetIdleAnim[] };
   reactions: { tapLeft: string; tapRight: string; tickle: string; drag: string };
   roam: { anim: string; faces: 'left' | 'front' };
 }

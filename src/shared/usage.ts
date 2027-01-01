@@ -17,3 +17,36 @@ export function cacheHitRate({ input, cacheRead, cacheWrite }: PromptTokens): nu
   if (prompt <= 0 || cacheRead + cacheWrite <= 0) return null;
   return cacheRead / prompt;
 }
+
+/** One turn's usage summed over all of its model calls, with the models that answered. */
+export interface TurnUsage extends PromptTokens {
+  output: number;
+  /** `provider/model` ids in the order they first answered; more than one when the turn switched models. */
+  models: string[];
+}
+
+export const emptyTurnUsage = (): TurnUsage => ({ input: 0, cacheRead: 0, cacheWrite: 0, output: 0, models: [] });
+
+const tokenCount = (value: unknown): number => {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+};
+
+/** Add one assistant message's reported usage (and model id) to a turn accumulator. */
+export function addTurnUsage(
+  turn: TurnUsage,
+  raw: { input?: unknown; output?: unknown; cacheRead?: unknown; cacheWrite?: unknown } | undefined,
+  modelId?: string,
+): void {
+  if (!raw) return;
+  turn.input += tokenCount(raw.input);
+  turn.output += tokenCount(raw.output);
+  turn.cacheRead += tokenCount(raw.cacheRead);
+  turn.cacheWrite += tokenCount(raw.cacheWrite);
+  if (modelId && !turn.models.includes(modelId)) turn.models.push(modelId);
+}
+
+export const turnUsageTotal = (u: Pick<TurnUsage, 'input' | 'cacheRead' | 'cacheWrite' | 'output'>): number =>
+  u.input + u.cacheRead + u.cacheWrite + u.output;
+
+export const hasTurnUsage = (u: TurnUsage): boolean => turnUsageTotal(u) > 0 || u.models.length > 0;

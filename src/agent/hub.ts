@@ -112,13 +112,14 @@ import type { DeepSeekExportSummary, DeepSeekImportRequest } from '@shared/deeps
 import type { CherryExportSummary, CherryImportRequest } from '@shared/cherry';
 import { DEFAULT_SETTINGS, normalizeSettings } from '@shared/settings';
 import { HANDOFF_CUSTOM_TYPE, MINUTE_MS, IDLE_RESET_MIN_TOKENS, idleResetMinutes, modelKey } from '@shared/idle-reset';
-import { buildHandoff, declaredCacheMinutes } from './handoff';
+import { buildHandoff, declaredCacheMinutes, warmedCacheMinutes } from './handoff';
 import {
   appAgentsDir,
   appChatsDir,
   appPetsDir,
   appPluginDataDir,
   appPluginsFile,
+  appRedactorKeyFile,
   appSkillsDir,
   appWorkDir,
   appExtensionsDir,
@@ -153,6 +154,7 @@ import { WebSearch } from './web-search';
 import { REQUEST_ORIGIN, type RequestOrigin } from '@shared/request-log';
 import { supportsFast } from './request-hook/fast';
 import { recordRequests } from './request-hook/hook';
+import { loadRedactor } from './request-hook/redact';
 import { RequestLog } from './request-hook/log';
 import { withOrigin } from './request-hook/origin';
 import {
@@ -537,7 +539,7 @@ export class SessionHub {
       emit: (event) => this.emit(event),
       officialName: (provider, model) => this.officialModelNames.get(`${provider}\0${model}`),
     });
-    recordRequests(this.models, this.requests, undefined, {
+    recordRequests(this.models, this.requests, loadRedactor(appRedactorKeyFile(this.opts.dataDir)), {
       modelForSession: (id) => this.metas.find((m) => m.id === id)?.fastModel,
       capability: (key) => this.admin.fastCapability(key),
     });
@@ -1240,12 +1242,10 @@ export class SessionHub {
           const m = hub.meta(live.id);
           if (m.kind === 'chat') return false;
           const attached = m.knowledgeBaseIds ?? [];
-          return hub.knowledge
-            .list()
-            .some(
-              (item) =>
-                attached.includes(item.id) && (item.name === base || item.id === base) && item.agentAccess === 'write',
-            );
+          const bases = hub.knowledge.list().filter((item) => attached.includes(item.id));
+          // Same resolution as the tools: an id match wins over a name shared by two bases.
+          const target = bases.find((item) => item.id === base) ?? bases.find((item) => item.name === base);
+          return target?.agentAccess === 'write';
         },
       },
       review: (call, cwd, signal) => hub.reviewCall(live, call, cwd, signal),
@@ -3330,16 +3330,24 @@ export class SessionHub {
     const model = session.model;
     if (!model) return;
     const m = this.meta(live.id);
-    const threshold = idleResetMinutes(
-      this.storedSettings(),
-      modelKey(model.provider, model.id),
-      declaredCacheMinutes(model),
-    );
-    const idleMinutes = (Date.now() - m.updatedAt) / MINUTE_MS;
-    if (threshold <= 0 || idleMinutes < threshold) return;
     const measured = session.getContextUsage()?.tokens;
     const tokens = measured ?? session.messages.reduce((n, message) => n + estimateTokens(message), 0);
     if (tokens < IDLE_RESET_MIN_TOKENS) return;
+    // While pi's idle cache warmer keeps the entry alive, the cache is still warm even past the declared TTL:
+    // do not rebuild the context (and lose the warm prefix) before the warmer has stopped.
+    const declared = declaredCacheMinutes(model);
+    const warmed = warmedCacheMinutes(model, tokens, {
+      mode: session.settingsManager.getCacheWarmingMode(),
+      reasoning: session.thinkingLevel !== 'off',
+    });
+    const known = [declared, warmed].filter((minutes): minutes is number => minutes !== undefined);
+    const threshold = idleResetMinutes(
+      this.storedSettings(),
+      modelKey(model.provider, model.id),
+      known.length ? Math.max(...known) : undefined,
+    );
+    const idleMinutes = (Date.now() - m.updatedAt) / MINUTE_MS;
+    if (threshold <= 0 || idleMinutes < threshold) return;
     const manager = session.sessionManager;
     const card = buildHandoff(manager, { sessionId: m.id, title: m.title, idleMinutes, tokens });
     try {

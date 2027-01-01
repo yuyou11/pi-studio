@@ -29,6 +29,7 @@ import { typedText } from '@shared/skill-message';
 import { CODEMODE_TOOL, hasScriptToolRow } from '@shared/script-tools';
 import { CONTEXT_COMPRESSION_MARKER_TYPE, normalizeContextCompressionMarker } from '@shared/context-compression';
 import { desktopActivityDetails } from '@shared/desktop-activity';
+import { addTurnUsage, emptyTurnUsage, hasTurnUsage } from '@shared/usage';
 import * as previews from '@shared/tool-previews';
 import { fmtDur, fmtTok, relPath } from '@/lib/format';
 import { t } from '@/lib/i18n';
@@ -65,6 +66,7 @@ export function emptySession(meta: SessionMeta): SessionView {
     compacting: false,
     t0: 0,
     tokens: 0,
+    turnUsage: emptyTurnUsage(),
     streamTokens: 0,
     streamMs: 0,
     sessionTokens: 0,
@@ -728,6 +730,7 @@ export function applyPiEvent(s: SessionView, ev: PiEvent, view: ViewMode): Effec
         s.running = true;
         s.t0 = Date.now();
         s.tokens = 0;
+        s.turnUsage = emptyTurnUsage();
         s.streamTokens = 0;
         s.streamMs = 0;
       }
@@ -774,6 +777,7 @@ export function applyPiEvent(s: SessionView, ev: PiEvent, view: ViewMode): Effec
         const step = g?.kind === 'group' ? g.thoughts[c!.thinkIndex] : undefined;
         if (step && !step.done) finishThought(step);
         const output = Number(m.usage?.output);
+        addTurnUsage(s.turnUsage, m.usage, modelIdOf(m));
         if (c) {
           // Deltas provide a live estimate; replace that estimate with the provider's final count.
           if (finalText.length > c.streamTextChars) {
@@ -936,10 +940,13 @@ export function settle(s: SessionView, aborted: boolean, view: ViewMode): Effect
         dur: fmtDur(elapsed),
         tokens: fmtTok(s.tokens),
       }),
+      turnUsage: hasTurnUsage(s.turnUsage) ? s.turnUsage : undefined,
+      aborted: aborted || undefined,
       deliverables: takeTurnDeliverables(s),
     },
     view,
   );
+  s.turnUsage = emptyTurnUsage();
   s.meta.updatedAt = Date.now();
   return { settled: { aborted }, refreshStats: true, pruneOutputs: true, scheduleChanges: true };
 }
@@ -1036,6 +1043,7 @@ export function replay(s: SessionView, messages: AgentMessage[], view: ViewMode,
   s.streamMs = 0;
   s.sessionTokens = 0;
   s.sessionStreamMs = 0;
+  s.turnUsage = emptyTurnUsage();
   s.cur = null;
   s.waiting = null;
   closePreviewDetail(s.meta.id, s.detail);
@@ -1134,13 +1142,25 @@ function bashExecutionItem(m: AgentMessage): ItemOf<'bash'> {
 
 function appendMessages(s: SessionView, messages: AgentMessage[], view: ViewMode, streaming = false) {
   let sawAssistant = false;
+  let turnUsage = emptyTurnUsage();
+  let turnAborted = false;
   for (const m of messages) {
     if (m.role === 'user') {
       const user = decodeUserContent(m.content);
       if (user.text.startsWith('[pi-desktop]')) continue;
       const deliverables = sawAssistant ? takeTurnDeliverables(s) : undefined;
       startChangeTurn(s);
-      if (sawAssistant) s.items.push({ kind: 'foot', key: newKey(), t: m.timestamp || Date.now(), deliverables });
+      if (sawAssistant)
+        s.items.push({
+          kind: 'foot',
+          key: newKey(),
+          t: m.timestamp || Date.now(),
+          turnUsage: hasTurnUsage(turnUsage) ? turnUsage : undefined,
+          aborted: turnAborted || undefined,
+          deliverables,
+        });
+      turnUsage = emptyTurnUsage();
+      turnAborted = false;
       sawAssistant = false;
       const event = decodePrEvent(user.text);
       if (event) {
@@ -1158,6 +1178,8 @@ function appendMessages(s: SessionView, messages: AgentMessage[], view: ViewMode
       });
     } else if (m.role === 'assistant') {
       sawAssistant = true;
+      if (m.stopReason === 'aborted') turnAborted = true;
+      addTurnUsage(turnUsage, m.usage, modelIdOf(m));
       for (const output of m.nestedFileOutputs ?? []) recordNestedOutput(s, output);
       for (const b of Array.isArray(m.content) ? m.content : []) {
         if (b.type === 'thinking' && b.thinking) {
@@ -1224,8 +1246,20 @@ function appendMessages(s: SessionView, messages: AgentMessage[], view: ViewMode
       kind: 'foot',
       key: newKey(),
       t: s.meta.updatedAt,
+      turnUsage: hasTurnUsage(turnUsage) ? turnUsage : undefined,
+      aborted: turnAborted || undefined,
       deliverables: takeTurnDeliverables(s),
     });
+  // A resumed live turn keeps accumulating onto the persisted part of that turn.
+  s.turnUsage = streaming && sawAssistant ? turnUsage : emptyTurnUsage();
+}
+
+/** `provider/model` of an assistant message, when the provider reported it. */
+function modelIdOf(m: AgentMessage): string | undefined {
+  const provider = typeof m.provider === 'string' ? m.provider : '';
+  const model = typeof m.model === 'string' ? m.model : '';
+  if (provider && model) return `${provider}/${model}`;
+  return model || provider || undefined;
 }
 
 /**
