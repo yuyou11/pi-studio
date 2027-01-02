@@ -11,14 +11,17 @@ import type {
   AuthType,
   EndpointDraft,
   EndpointModel,
+  EndpointSyncResult,
   HostEvent,
   ModelCatalogInfo,
   ProviderModels,
+  ThinkingLevelMap,
 } from '@shared/protocol';
-import { discoverModels, EndpointStore, validProviderId } from './endpoints';
+import { discoverModels, EndpointStore, isLocalUrl, validProviderId } from './endpoints';
+import { PROBE_BUDGET_MS, PROBEABLE_APIS, probeThinkingLevels, type ProbeTarget } from './effort-probe';
 import { appCacheDir } from './app-paths';
 import { ModelsDevCatalog } from './models-dev';
-import { alignModel } from '@shared/model-metadata';
+import { alignModel, supportedThinkingLevels } from '@shared/model-metadata';
 export { alignModel } from '@shared/model-metadata';
 
 /** A login flow waiting for answers from the settings window. */
@@ -390,10 +393,13 @@ export class ModelAdmin {
 
   // ------------------------------------------------------------ endpoints
 
-  async discover(draft: EndpointDraft) {
+  /** Credentials resolved the way a request would: the draft's new key first, then pi's stored auth. */
+  private async endpointAccess(
+    id: string,
+    draftKey?: string,
+  ): Promise<{ apiKey?: string; headers?: Record<string, string> }> {
     const models = this.opts.models();
-    const id = draft.id.trim().toLowerCase();
-    let apiKey = draft.apiKey?.trim() || undefined;
+    let apiKey = draftKey?.trim() || undefined;
     let headers: Record<string, string> | undefined;
     if (id && models.getProvider(id)) {
       const auth = await models.getAuth(id).catch(() => undefined);
@@ -404,15 +410,137 @@ export class ModelAdmin {
         ),
       );
     }
-    const found = await discoverModels({ baseUrl: draft.baseUrl, api: draft.api, apiKey, headers });
+    return { apiKey, headers };
+  }
+
+  /**
+   * Models worth asking about their reasoning efforts: they reason, the API names the effort
+   * (Anthropic and Google use token budgets instead) and the model can actually answer.
+   */
+  private probeTargets(
+    baseUrl: string,
+    api: string,
+    access: { apiKey?: string; headers?: Record<string, string> },
+    models: readonly EndpointModel[],
+    options: { replaceExisting?: boolean } = {},
+  ): ProbeTarget[] {
+    const targets: ProbeTarget[] = [];
+    for (const model of models) {
+      const modelApi = model.api || api;
+      const modelUrl = (model.baseUrl || baseUrl).trim();
+      if (!modelUrl || model.reasoning !== true || !PROBEABLE_APIS.has(modelApi)) continue;
+      // A catalog that declared the levels itself (OpenCode Go) knows better than a probe.
+      if (model.thinkingLevelMap && !options.replaceExisting) continue;
+      // A remote endpoint without a key cannot answer; asking would only collect 401s.
+      if (!access.apiKey && !isLocalUrl(modelUrl)) continue;
+      targets.push({
+        model: model.id,
+        api: modelApi,
+        baseUrl: modelUrl,
+        apiKey: access.apiKey,
+        headers: access.headers,
+      });
+    }
+    return targets;
+  }
+
+  async discover(draft: EndpointDraft) {
+    const id = draft.id.trim().toLowerCase();
+    const access = await this.endpointAccess(id, draft.apiKey);
+    const found = await discoverModels({
+      baseUrl: draft.baseUrl,
+      api: draft.api,
+      apiKey: access.apiKey,
+      headers: access.headers,
+    });
     // models.dev only fills gaps the endpoint did not describe. Waiting for its network fetch made a
     // first discovery sit for half a minute with nothing on screen; let it land in the background and
     // align with whatever is cached now.
     this.dev.ensure();
+    const aligned = found.models.map((model) => alignModel(model, this.dev.lookup(model.id, id)));
+    // Reasoning models whose levels no catalog declared: ask the endpoint itself.
+    const targets = await this.withOfficialCatalog(this.probeTargets(draft.baseUrl, draft.api, access, aligned));
+    const levels = await probeThinkingLevels(targets, { signal: AbortSignal.timeout(PROBE_BUDGET_MS) });
     return {
-      models: found.models.map((model) => alignModel(model, this.dev.lookup(model.id, id))),
+      models: aligned.map((model) => {
+        const map = levels.get(model.id);
+        return map ? { ...model, thinkingLevelMap: map } : model;
+      }),
       error: found.error,
     };
+  }
+
+  /**
+   * The levels pi's official catalog declares for these model ids, when one built-in provider's
+   * catalog clearly describes the same platform (a real share of the endpoint's models). Gateways
+   * often accept more effort names than the model really has tiers, so the catalog decides which
+   * levels are real and the probe only trims them to what the endpoint accepts.
+   */
+  private async builtinLevels(ids: readonly string[]): Promise<Map<string, ThinkingLevelMap>> {
+    const wanted = [...new Set(ids)];
+    if (!wanted.length) return new Map();
+    const runtime = this.opts.models();
+    const builtinIds = await this.builtins();
+    const catalogs: Map<string, ThinkingLevelMap>[] = [];
+    for (const provider of runtime.getProviders()) {
+      if (!builtinIds.has(provider.id)) continue;
+      const maps = new Map<string, ThinkingLevelMap>();
+      for (const model of runtime.getModels(provider.id)) {
+        if (wanted.includes(model.id) && model.thinkingLevelMap) maps.set(model.id, model.thinkingLevelMap);
+      }
+      if (maps.size) catalogs.push(maps);
+    }
+    catalogs.sort((a, b) => b.size - a.size);
+    const best = catalogs[0];
+    if (!best) return new Map();
+    // A catalog that covers a real share of the endpoint is that same platform.
+    if (best.size >= 2 && best.size * 2 >= wanted.length) return best;
+    // Otherwise trust an id only when every catalog that knows it agrees on its levels.
+    const agreed = new Map<string, ThinkingLevelMap>();
+    for (const id of wanted) {
+      const maps = catalogs.flatMap((catalog) => {
+        const map = catalog.get(id);
+        return map ? [map] : [];
+      });
+      const levels = maps.map((map) => supportedThinkingLevels({ reasoning: true, thinkingLevelMap: map }).join());
+      if (maps.length && levels.every((value) => value === levels[0])) agreed.set(id, maps[0]);
+    }
+    return agreed;
+  }
+
+  /** Attach the official catalog levels to the probe targets whose model id a built-in catalog knows. */
+  private async withOfficialCatalog(targets: ProbeTarget[]): Promise<ProbeTarget[]> {
+    const official = await this.builtinLevels(targets.map((target) => target.model));
+    if (!official.size) return targets;
+    return targets.map((target) => {
+      const map = official.get(target.model);
+      return map ? { ...target, official: map } : target;
+    });
+  }
+
+  /** Re-probe one saved endpoint's reasoning models and write their levels into models.json. */
+  syncThinking(providerId: string): Promise<EndpointSyncResult> {
+    return this.run(async () => {
+      const id = providerId.trim().toLowerCase();
+      this.dev.ensure();
+      const before = await this.catalog();
+      const endpoint = before.endpoints.find((item) => item.id === id);
+      if (!endpoint) throw new Error(tr('ag.unknownEndpoint', { id }));
+      const access = await this.endpointAccess(id);
+      const targets = await this.withOfficialCatalog(
+        this.probeTargets(endpoint.baseUrl, endpoint.api, access, endpoint.models, {
+          replaceExisting: true,
+        }),
+      );
+      const levels = await probeThinkingLevels(targets, { signal: AbortSignal.timeout(PROBE_BUDGET_MS) });
+      const updated = this.endpoints.updateThinkingLevels(id, levels);
+      if (!updated) return { catalog: before, probed: targets.length, updated };
+      await this.opts
+        .refresh({ providers: [id], allowNetwork: false, signal: AbortSignal.timeout(15_000) })
+        .catch(() => {});
+      this.changed();
+      return { catalog: await this.catalog(), probed: targets.length, updated };
+    });
   }
 
   /**

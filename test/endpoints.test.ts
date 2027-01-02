@@ -195,6 +195,44 @@ describe('EndpointStore', () => {
     expect(JSON.parse(fs.readFileSync(store.file, 'utf8')).providers.ollama.apiKey).toBeUndefined();
   });
 
+  it('writes only the probed thinkingLevelMap of the named models', () => {
+    const store = storeAt('thinking');
+    fs.writeFileSync(
+      store.file,
+      JSON.stringify({
+        providers: {
+          proxy: {
+            baseUrl: 'https://proxy.example.com/v1',
+            api: 'openai-completions',
+            models: [
+              { id: 'probed', reasoning: true, samplingParams: { temperature: 0.2 } },
+              { id: 'untouched', reasoning: true },
+            ],
+          },
+          other: { baseUrl: 'https://other.example.com/v1', models: [{ id: 'probed' }] },
+        },
+      }),
+    );
+    const levels = new Map([
+      ['probed', { off: 'none', low: 'low', max: 'max' }],
+      ['missing', { off: 'none', high: 'high' }],
+    ]);
+    expect(store.updateThinkingLevels('proxy', levels)).toBe(1);
+    const written = JSON.parse(fs.readFileSync(store.file, 'utf8'));
+    expect(written.providers.proxy.models).toEqual([
+      {
+        id: 'probed',
+        reasoning: true,
+        samplingParams: { temperature: 0.2 },
+        thinkingLevelMap: { off: 'none', low: 'low', max: 'max' },
+      },
+      { id: 'untouched', reasoning: true },
+    ]);
+    expect(written.providers.other.models).toEqual([{ id: 'probed' }]);
+    expect(store.updateThinkingLevels('no-such-provider', levels)).toBe(0);
+    expect(store.updateThinkingLevels('proxy', new Map())).toBe(0);
+  });
+
   it('keeps hand-edited model fields when the editor saves again', () => {
     const store = storeAt('merge');
     fs.writeFileSync(

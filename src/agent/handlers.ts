@@ -346,6 +346,7 @@ export function sessionHandlers(
     'models:endpointSave': withHub((h, draft) => h.admin.saveEndpoint(draft)),
     'models:endpointRemove': withHub((h, id) => h.admin.removeEndpoint(id)),
     'models:endpointDiscover': withHub((h, draft) => h.admin.discover(draft)),
+    'models:endpointSyncThinking': withHub((h, provider) => h.admin.syncThinking(provider)),
     'models:providerModels': withHub((h, provider) => h.admin.providerModels(provider)),
     'models:refresh': withHub((h) => h.admin.refresh()),
   };

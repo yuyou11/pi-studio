@@ -47,7 +47,16 @@ beforeAll(async () => {
     JSON.stringify({
       fetchedAt: Date.now(),
       providers: {
-        openai: [{ id: 'test-model', name: 'Test Model', context: 12345, output: 6789, cost: { input: 1, output: 2 } }],
+        openai: [
+          {
+            id: 'test-model',
+            name: 'Test Model',
+            context: 12345,
+            output: 6789,
+            reasoning: true,
+            cost: { input: 1, output: 2 },
+          },
+        ],
       },
     }),
   );
@@ -62,6 +71,20 @@ beforeAll(async () => {
       req.on('data', (chunk) => (body += chunk));
       req.on('end', () => {
         const request = JSON.parse(body);
+        // A rejected probe value makes the server name the efforts it accepts.
+        if (request.reasoning_effort === '__probe__') {
+          const efforts =
+            request.model === 'deepseek-v4.1-flash-1214'
+              ? "'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'"
+              : "'none', 'low', 'high', 'max'";
+          res.writeHead(400, { 'content-type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: { message: `'reasoning_effort' must be one of: ${efforts}` },
+            }),
+          );
+          return;
+        }
         tiers.push(request.service_tier);
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.end(
@@ -112,6 +135,61 @@ describe('SessionHub model admin', () => {
       maxTokens: 6789,
       cost: { input: 1, output: 2 },
       source: 'models.dev',
+      // Reasoning models without a catalog map are probed while the list is fetched.
+      thinkingLevelMap: { off: 'none', minimal: null, low: 'low', medium: null, high: 'high', xhigh: null, max: 'max' },
+    });
+    // Models that do not reason are never probed.
+    expect(result.models.find((model) => model.id === 'mystery-model')?.thinkingLevelMap).toBeUndefined();
+  });
+
+  it('re-probes a saved endpoint’s reasoning levels and writes them into models.json', async () => {
+    await hub.admin.saveEndpoint({
+      id: 'sync-gw',
+      baseUrl,
+      api: 'openai-completions',
+      models: [{ id: 'sync-model', reasoning: true }, { id: 'plain-model' }],
+    });
+    const result = await hub.admin.syncThinking('sync-gw');
+    expect(result).toMatchObject({ probed: 1, updated: 1 });
+    expect(modelsJson().providers['sync-gw'].models).toEqual([
+      {
+        id: 'sync-model',
+        reasoning: true,
+        thinkingLevelMap: {
+          off: 'none',
+          minimal: null,
+          low: 'low',
+          medium: null,
+          high: 'high',
+          xhigh: null,
+          max: 'max',
+        },
+      },
+      { id: 'plain-model' },
+    ]);
+    const endpoint = result.catalog.endpoints.find((item) => item.id === 'sync-gw')!;
+    expect(endpoint.models[0].thinkingLevelMap).toMatchObject({ off: 'none', low: 'low', max: 'max' });
+    await expect(hub.admin.syncThinking('no-such-endpoint')).rejects.toThrow(/no-such-endpoint/);
+  });
+
+  it('narrows a known platform model to its official levels even when the gateway accepts more', async () => {
+    await hub.admin.saveEndpoint({
+      id: 'token-plan-gw',
+      baseUrl,
+      api: 'openai-completions',
+      models: [{ id: 'deepseek-v4.1-flash-1214', reasoning: true }],
+    });
+    const result = await hub.admin.syncThinking('token-plan-gw');
+    expect(result).toMatchObject({ probed: 1, updated: 1 });
+    // The server accepts 8 effort names, but DeepSeek V4.1 Flash only has low/high/max (plus off).
+    expect(modelsJson().providers['token-plan-gw'].models[0].thinkingLevelMap).toEqual({
+      off: 'none',
+      minimal: null,
+      low: 'low',
+      medium: null,
+      high: 'high',
+      xhigh: null,
+      max: 'max',
     });
   });
 

@@ -39,6 +39,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { bridge, call, errText, isRemote } from '@/lib/api';
+import { Tip } from '@/components/common/Tip';
 import { useHiddenModels } from '@/lib/hidden-models';
 import { t, useT } from '@/lib/i18n';
 import { subscribeResource } from '@/store/resources';
@@ -265,6 +266,21 @@ export function ModelsSection({
     try {
       setCatalog(await call('models:endpointRemove', target.id));
       toast.success(t('models.endpointRemoved', { name: target.name }));
+    } catch (err) {
+      toast.error(errText(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Ask the endpoint itself which reasoning levels it accepts and write them into models.json. */
+  const syncThinking = async (endpoint: EndpointInfo) => {
+    setBusy(endpoint.id);
+    try {
+      const result = await call('models:endpointSyncThinking', endpoint.id);
+      setCatalog(result.catalog);
+      if (result.updated) toast.success(t('models.syncThinkingDone', { n: result.updated }));
+      else toast.info(t('models.syncThinkingNone'));
     } catch (err) {
       toast.error(errText(err));
     } finally {
@@ -546,7 +562,10 @@ export function ModelsSection({
 
       <div className="mt-6 mb-2 flex items-end justify-between">
         <div>
-          <h3 className="text-sm font-semibold">{t('models.customEndpoints')}</h3>
+          <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+            {t('models.customEndpoints')}
+            <Tip>{t('models.syncThinkingTip')}</Tip>
+          </h3>
           <p className="text-xs text-muted-foreground">{t('models.customEndpoints.sub')}</p>
         </div>
         <Button size="sm" variant="outline" onClick={() => setEditor({ endpoint: null })}>
@@ -587,6 +606,14 @@ export function ModelsSection({
                   <ChevronDownIcon className="size-4 transition-transform group-data-[state=open]:rotate-180 motion-reduce:transition-none" />
                 </Button>
               </CollapsibleTrigger>
+              <Button size="sm" variant="ghost" disabled={Boolean(busy)} onClick={() => void syncThinking(endpoint)}>
+                {busy === endpoint.id ? (
+                  <Loader2Icon className="size-3.5 animate-spin" />
+                ) : (
+                  <RefreshCwIcon className="size-3.5" />
+                )}
+                {t('models.syncThinking')}
+              </Button>
               <Button size="sm" variant="outline" disabled={Boolean(busy)} onClick={() => setEditor({ endpoint })}>
                 <PencilIcon className="size-3.5" />
                 {t('models.edit')}

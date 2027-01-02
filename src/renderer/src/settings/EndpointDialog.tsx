@@ -206,9 +206,14 @@ export function EndpointDialog({
         // has, and silently saving all of them is not what "add an endpoint" should mean.
         if (firstLoad) setSelected(new Set());
         toast.success(
-          t(result.models.some((m) => m.source === 'models.dev') ? 'endpoint.fetchedAligned' : 'endpoint.fetched', {
-            n: result.models.length,
-          }),
+          t(
+            result.models.some((m) => m.thinkingLevelMap)
+              ? 'endpoint.fetchedLevels'
+              : result.models.some((m) => m.source === 'models.dev')
+                ? 'endpoint.fetchedAligned'
+                : 'endpoint.fetched',
+            { n: result.models.length },
+          ),
         );
       }
       if (result.error) setError(result.error.replace(/^(?:无法获取模型列表：|Cannot fetch the model list: )/, ''));

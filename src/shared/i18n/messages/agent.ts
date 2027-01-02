@@ -124,6 +124,7 @@ export const agent = defineMessages({
     zh: '关于我的内容超过 {n} 个字符',
   },
   'ag.unknownProvider': { en: 'pi does not know a provider called {id}', zh: 'pi 里没有名为 {id} 的提供方' },
+  'ag.unknownEndpoint': { en: 'models.json has no endpoint called {id}', zh: 'models.json 里没有名为 {id} 的端点' },
   'ag.onlyMdJson': { en: 'Only Markdown or JSON files can be viewed', zh: '只能查看 Markdown 或 JSON 文件' },
   'ag.truncated': { en: '…(truncated)', zh: '…（已截断）' },
   'ag.bashEmpty': { en: 'Type a command after “!”', zh: '“!”后面要写命令' },

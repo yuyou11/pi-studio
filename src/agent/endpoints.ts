@@ -5,7 +5,14 @@
 import { tr } from '@shared/i18n/runtime';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { EndpointDiscovery, EndpointDraft, EndpointInfo, EndpointModel, ModelMeta } from '@shared/protocol';
+import type {
+  EndpointDiscovery,
+  EndpointDraft,
+  EndpointInfo,
+  EndpointModel,
+  ModelMeta,
+  ThinkingLevelMap,
+} from '@shared/protocol';
 import { isGptModel, modelKey } from '@shared/fast-mode';
 import { isOpencodeCatalog, parseOpencodeCatalog } from '@shared/opencode-go';
 import {
@@ -312,6 +319,31 @@ export class EndpointStore {
     this.write({ ...data, $schema: typeof data.$schema === 'string' ? data.$schema : SCHEMA, providers });
   }
 
+  /** Replace only the thinkingLevelMap of the named models; every other field is kept. Returns how many were written. */
+  updateThinkingLevels(id: string, levels: Map<string, ThinkingLevelMap>): number {
+    if (!levels.size) return 0;
+    const { data, error } = this.read();
+    if (error) throw new Error(tr('ag.fixFirst', { error }));
+    const providers = { ...data.providers };
+    const entry = providers[id];
+    if (!entry || typeof entry !== 'object') return 0;
+    const provider = entry as ModelsJsonProvider;
+    const existing = Array.isArray(provider.models) ? provider.models : [];
+    let changed = 0;
+    const models = existing.map((model) => {
+      if (!model || typeof model !== 'object') return model;
+      const modelId = str((model as Json).id);
+      const map = modelId ? levels.get(modelId) : undefined;
+      if (!map) return model;
+      changed += 1;
+      return { ...(model as Json), thinkingLevelMap: map };
+    });
+    if (!changed) return 0;
+    providers[id] = { ...provider, models };
+    this.write({ ...data, providers });
+    return changed;
+  }
+
   remove(id: string) {
     const { data, error } = this.read();
     if (error) throw new Error(tr('ag.fixFirst', { error }));
@@ -411,7 +443,7 @@ export function discoveryUrls(baseUrl: string, api: string): string[] {
   return [...new Set(urls)];
 }
 
-function authHeaders(api: string, apiKey: string | undefined, extra: Record<string, string> | undefined) {
+export function authHeaders(api: string, apiKey: string | undefined, extra: Record<string, string> | undefined) {
   const headers: Record<string, string> = { accept: 'application/json', ...extra };
   if (api === 'anthropic-messages') headers['anthropic-version'] = '2023-06-01';
   if (!apiKey) return headers;

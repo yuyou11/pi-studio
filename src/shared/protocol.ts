@@ -1201,6 +1201,15 @@ export interface EndpointDiscovery {
   error?: string;
 }
 
+/** Outcome of re-probing an endpoint's reasoning levels and writing them into models.json. */
+export interface EndpointSyncResult {
+  catalog: ModelCatalogInfo;
+  /** Reasoning models the endpoint was asked about. */
+  probed: number;
+  /** Models whose thinkingLevelMap was written. */
+  updated: number;
+}
+
 /** A question pi's login flow asks while authenticating. */
 export interface AuthPrompt {
   type: 'text' | 'secret' | 'select' | 'manual_code';
@@ -1852,6 +1861,8 @@ export interface Api {
   'models:endpointSave'(draft: EndpointDraft): ModelCatalogInfo;
   'models:endpointRemove'(id: string): ModelCatalogInfo;
   'models:endpointDiscover'(draft: EndpointDraft): EndpointDiscovery;
+  /** Probe the endpoint's reasoning efforts and write their thinkingLevelMap into models.json. */
+  'models:endpointSyncThinking'(provider: string): EndpointSyncResult;
   /** A provider's models and base URL, so Settings can restrict a built-in provider to a subset. */
   'models:providerModels'(provider: string): ProviderModels;
   /** Reload models.json and refresh pi's catalogs + the models.dev metadata cache. */
@@ -2064,6 +2075,7 @@ export const HOST_CHANNELS = [
   'models:endpointSave',
   'models:endpointRemove',
   'models:endpointDiscover',
+  'models:endpointSyncThinking',
   'models:providerModels',
   'models:refresh',
   'channels:state',

@@ -98,6 +98,16 @@ export const models = defineMessages({
   'models.addEndpoint': { en: 'Add endpoint', zh: '添加端点' },
   'models.modelList': { en: 'Model list', zh: '模型列表' },
   'models.edit': { en: 'Edit', zh: '编辑' },
+  'models.syncThinking': { en: 'Re-sync levels', zh: '重新同步档位' },
+  'models.syncThinkingTip': {
+    en: 'Asks the endpoint which reasoning efforts it accepts for its reasoning models and writes the levels into models.json, replacing the current ones.',
+    zh: '向端点试探它的推理模型接受哪些推理强度，并把档位写回 models.json（会替换现有档位）。',
+  },
+  'models.syncThinkingDone': { en: 'Synced reasoning levels for {n} models', zh: '已同步 {n} 个模型的推理档位' },
+  'models.syncThinkingNone': {
+    en: 'The endpoint did not report usable levels (needs reasoning models on an OpenAI-compatible API)',
+    zh: '端点未返回可用的档位（需要 OpenAI 兼容 API 下的推理模型）',
+  },
   'models.noModelsYet': {
     en: 'No models yet. Click "Edit", then fetch the model list from the endpoint.',
     zh: '还没有模型。点“编辑”后从端点获取模型列表。',
@@ -188,6 +198,10 @@ export const models = defineMessages({
   'endpoint.fetchedAligned': {
     en: 'Fetched {n} models, metadata aligned with models.dev',
     zh: '获取到 {n} 个模型，已按 models.dev 对齐元数据',
+  },
+  'endpoint.fetchedLevels': {
+    en: 'Fetched {n} models, reasoning levels probed',
+    zh: '获取到 {n} 个模型，已探测推理档位',
   },
   'endpoint.finishModel': { en: 'Apply or cancel the model changes first', zh: '请先应用或取消模型修改' },
   'endpoint.needId': { en: 'Enter a Provider ID', zh: '请填写 Provider ID' },
