@@ -41,12 +41,19 @@ export interface BrowserTaskWebTool {
   annotations?: unknown;
 }
 
+/** The CSS viewport the AI asked the visible page to emulate; absent means the pane's own size. */
+export interface BrowserTaskViewport {
+  width: number;
+  height: number;
+}
+
 export interface BrowserTaskView {
   id: string;
   origin: string;
   url: string;
   phase: 'approval' | 'opening' | 'active' | 'paused';
   instructions?: string;
+  viewport?: BrowserTaskViewport;
   tabs: BrowserTaskTabInfo[];
   activeTabId: string | null;
 }
@@ -68,6 +75,7 @@ export interface BrowserTaskReply {
   capability?: 'supported' | 'unsupported';
   tools?: BrowserTaskWebTool[];
   dialog?: BrowserTaskDialog;
+  viewport?: BrowserTaskViewport;
 }
 
 export interface BrowserTaskScreenshot {

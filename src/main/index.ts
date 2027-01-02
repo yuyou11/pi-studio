@@ -1277,6 +1277,7 @@ const handlers: MainHandlers = {
   'browser-task:state': (sid) => browserTasks.view(sid),
   'browser-task:decide': (sid, id, decision) => browserTasks.decide(sid, id, decision),
   'browser-task:visible': (sid, id, visible) => browserTasks.visible(sid, id, visible),
+  'browser-task:resetView': (sid, id) => browserTasks.resetView(sid, id),
   'artifacts:preview': (id) => artifactWindows.open(String(id)),
   'artifacts:thumbnail': (id) => artifactWindows.thumbnail(String(id)),
 

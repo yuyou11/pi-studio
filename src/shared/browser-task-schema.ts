@@ -21,6 +21,11 @@ const ContentFormat = Type.Union([
   Type.Literal('json'),
 ]);
 const MaxChars = Type.Integer({ minimum: 256, maximum: 40_000 });
+const BROWSER_VIEW_MIN = 240;
+const BROWSER_VIEW_MAX = 2560;
+const ViewSize = Type.Integer({ minimum: BROWSER_VIEW_MIN, maximum: BROWSER_VIEW_MAX });
+/** The most steps one `batch` command may run; keeps a single call bounded. */
+export const BROWSER_TASK_BATCH_LIMIT = 20;
 const TAB_SCOPE = {
   tab: ID,
   tabId: Type.Optional(ID),
@@ -34,7 +39,7 @@ const TextInput = {
   submit: Type.Optional(Type.Boolean()),
 };
 
-export const BrowserTaskCommand = Type.Union([
+const COMMANDS = [
   Type.Object({
     action: Type.Literal('open'),
     url: Type.String({ maxLength: 2048 }),
@@ -131,5 +136,32 @@ export const BrowserTaskCommand = Type.Union([
     tab: ID,
     instructions: Type.String({ minLength: 1, maxLength: 400 }),
   }),
+  Type.Object({
+    action: Type.Literal('resize'),
+    ...TAB_SCOPE,
+    width: ViewSize,
+    height: ViewSize,
+  }),
+] as const;
+
+const BaseCommand = Type.Union([...COMMANDS]);
+type BrowserTaskBaseCommand = Static<typeof BaseCommand>;
+type WithoutTab<T> = T extends { tab: string } ? Omit<T, 'tab'> : T;
+export type BrowserTaskStep = WithoutTab<BrowserTaskBaseCommand>;
+
+// A batch runs on one task, so the task id is carried by `batch.tab` (or by the `open` step that
+// creates the task) and filled into each step by the tool wrapper. Steps therefore leave `tab` out
+// completely instead of making the model repeat an id it just confused with `tabId`.
+const BatchStep = Type.Union(COMMANDS.map((command) => Type.Omit(command, ['tab'])));
+
+export const BrowserTaskCommand = Type.Union([
+  ...COMMANDS,
+  Type.Object({
+    action: Type.Literal('batch'),
+    tab: Type.Optional(ID),
+    commands: Type.Array(BatchStep, { minItems: 1, maxItems: BROWSER_TASK_BATCH_LIMIT }),
+  }),
 ]);
-export type BrowserTaskCommand = Static<typeof BrowserTaskCommand>;
+export type BrowserTaskCommand =
+  | BrowserTaskBaseCommand
+  | { action: 'batch'; tab?: string; commands: BrowserTaskStep[] };

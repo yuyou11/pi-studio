@@ -1526,6 +1526,7 @@ export interface Api {
   'browser-task:state'(sid: string): BrowserTaskView | null;
   'browser-task:decide'(sid: string, id: string, decision: BrowserTaskDecision): void;
   'browser-task:visible'(sid: string, id: string, visible: boolean): void;
+  'browser-task:resetView'(sid: string, id: string): void;
   'artifacts:preview'(id: string): void;
   /** A screenshot of the artifact's page as a data URL (made once per version), or null when it cannot be rendered here. */
   'artifacts:thumbnail'(id: string): string | null;
@@ -2133,6 +2134,7 @@ export const MAIN_CHANNELS = [
   'browser-task:state',
   'browser-task:decide',
   'browser-task:visible',
+  'browser-task:resetView',
   'artifacts:preview',
   'artifacts:thumbnail',
   'projects:list',

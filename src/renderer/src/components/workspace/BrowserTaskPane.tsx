@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { RotateCcwIcon } from 'lucide-react';
 import { browserTaskPartition, type BrowserTaskDecision, type BrowserTaskView } from '@shared/browser-task';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -9,6 +10,10 @@ import { subscribeResource } from '@/store/resources';
 
 function decide(sid: string, id: string, decision: BrowserTaskDecision) {
   void call('browser-task:decide', sid, id, decision).catch(fail);
+}
+
+function resetView(sid: string, id: string) {
+  void call('browser-task:resetView', sid, id).catch(fail);
 }
 
 /** Mounted even when the workspace is empty; approval is always a deliberate user action. */
@@ -60,7 +65,34 @@ export function BrowserTaskDock({ sid, approval }: { sid: string; approval: Brow
 export function BrowserTaskPane({ sid, task, visible }: { sid: string; task: BrowserTaskView; visible: boolean }) {
   const t = useT();
   const guests = useRef(new Map<string, HTMLElement>());
+  const stage = useRef<HTMLDivElement>(null);
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const activeTabId = task.activeTabId ?? task.tabs[0]?.tabId ?? null;
+  const viewport = task.viewport;
+  const scale =
+    viewport && stageSize.width > 0 && stageSize.height > 0
+      ? Math.min(stageSize.width / viewport.width, stageSize.height / viewport.height)
+      : 1;
+  useLayoutEffect(() => {
+    const node = stage.current;
+    if (!node) return;
+    const applySize = (width: number, height: number) => {
+      setStageSize((current) => (current.width === width && current.height === height ? current : { width, height }));
+    };
+    const measure = () => applySize(node.clientWidth, node.clientHeight);
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[entries.length - 1]?.contentRect;
+      if (rect) applySize(rect.width, rect.height);
+      else measure();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   useLayoutEffect(() => {
     void call('browser-task:visible', sid, task.id, visible).catch(fail);
     return () => {
@@ -91,6 +123,26 @@ export function BrowserTaskPane({ sid, task, visible }: { sid: string; task: Bro
               : t(task.phase === 'opening' ? 'browserTask.opening' : 'browserTask.active')}
           </div>
         </div>
+        {viewport && (
+          <span className="text-muted-foreground tabular-nums">
+            {t('browserTask.viewport', {
+              width: viewport.width,
+              height: viewport.height,
+              scale: Math.round(scale * 100),
+            })}
+          </span>
+        )}
+        {viewport && (
+          <Button
+            size="sm"
+            variant="outline"
+            title={t('browserTask.resetViewTitle')}
+            onClick={() => resetView(sid, task.id)}
+          >
+            <RotateCcwIcon className="size-3.5" />
+            {t('browserTask.resetView')}
+          </Button>
+        )}
         {task.phase === 'paused' && (
           <Button size="sm" onClick={() => decide(sid, task.id, 'resume')}>
             {t('browserTask.resume')}
@@ -100,23 +152,47 @@ export function BrowserTaskPane({ sid, task, visible }: { sid: string; task: Bro
           {t('browserTask.cancel')}
         </Button>
       </div>
-      <div className="relative min-h-0 flex-1">
+      <div ref={stage} className={cn('relative min-h-0 flex-1 overflow-hidden', viewport && 'bg-muted/40')}>
         {task.tabs.map((tab) => (
-          <webview
+          <div
             key={tab.tabId}
-            ref={(node) => {
-              if (node) guests.current.set(tab.tabId, node);
-              else guests.current.delete(tab.tabId);
-            }}
-            src={tab.url}
-            partition={browserTaskPartition(task.id, tab.privateMode)}
             aria-hidden={tab.tabId !== activeTabId}
             className={cn(
-              'absolute inset-0 size-full border-0 bg-white transition-opacity duration-150 ease-out motion-reduce:transition-none',
+              'absolute inset-0 flex items-center justify-center transition-opacity duration-150 ease-out motion-reduce:transition-none',
               tab.tabId !== activeTabId && 'pointer-events-none opacity-0',
             )}
-            aria-label={t('browserTask.title')}
-          />
+          >
+            <div
+              className="relative shrink-0 overflow-hidden"
+              style={
+                viewport
+                  ? { width: viewport.width * scale, height: viewport.height * scale }
+                  : { width: '100%', height: '100%' }
+              }
+            >
+              <webview
+                ref={(node) => {
+                  if (node) guests.current.set(tab.tabId, node);
+                  else guests.current.delete(tab.tabId);
+                }}
+                src={tab.url}
+                partition={browserTaskPartition(task.id, tab.privateMode)}
+                aria-hidden={tab.tabId !== activeTabId}
+                style={
+                  viewport
+                    ? {
+                        width: viewport.width,
+                        height: viewport.height,
+                        transform: `scale(${scale})`,
+                        transformOrigin: 'top left',
+                      }
+                    : undefined
+                }
+                className={cn('border-0 bg-white', viewport ? 'absolute top-0 left-0' : 'size-full')}
+                aria-label={t('browserTask.title')}
+              />
+            </div>
+          </div>
         ))}
       </div>
     </div>

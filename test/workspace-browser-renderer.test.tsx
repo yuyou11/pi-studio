@@ -133,3 +133,42 @@ it('asks before opening and preserves the task webview through a handoff', async
   approval.unmount();
   expect(invoke).toHaveBeenCalledWith('browser-task:select', null);
 });
+
+it('scales a requested viewport to the pane and resets it from the header', async () => {
+  const original = globalThis.ResizeObserver;
+  class ImmediateResizeObserver {
+    constructor(private readonly callback: ResizeObserverCallback) {}
+    observe() {
+      this.callback([{ contentRect: { width: 600, height: 800 } } as ResizeObserverEntry], this as never);
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+  vi.stubGlobal('ResizeObserver', ImmediateResizeObserver);
+  try {
+    invoke.mockResolvedValue(undefined);
+    const base: BrowserTaskView = {
+      id: 'task',
+      url,
+      origin: new URL(url).origin,
+      phase: 'active',
+      tabs: [{ tabId: 'page-1', url, active: true, privateMode: false }],
+      activeTabId: 'page-1',
+    };
+    const pane = render(<BrowserTaskPane sid={sid} task={base} visible />, { wrapper: TooltipProvider });
+    const guest = pane.container.querySelector('webview') as HTMLElement;
+    pane.rerender(<BrowserTaskPane sid={sid} task={{ ...base, viewport: { width: 390, height: 844 } }} visible />);
+    expect(pane.container.querySelector('webview')).toBe(guest);
+    const scale = Math.min(600 / 390, 800 / 844);
+    await waitFor(() => expect(guest.style.transform).toBe(`scale(${scale})`));
+    expect(guest.style.width).toBe('390px');
+    expect(guest.style.height).toBe('844px');
+    expect(guest.parentElement?.style.width).toBe(`${390 * scale}px`);
+    expect(screen.getByText('390 × 844 · 95%')).toBeTruthy();
+    invoke.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset view' }));
+    expect(invoke).toHaveBeenCalledWith('browser-task:resetView', sid, 'task');
+  } finally {
+    vi.stubGlobal('ResizeObserver', original);
+  }
+});

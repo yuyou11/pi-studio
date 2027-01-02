@@ -1,11 +1,30 @@
 import { EventEmitter } from 'node:events';
 import type { WebContents } from 'electron';
+import { Check } from 'typebox/value';
 import { expect, it, vi } from 'vitest';
 import { BrowserTasks } from '../src/main/browser-task';
 import { browserTaskPartition, browserTaskUrl } from '../src/shared/browser-task';
+import { BrowserTaskCommand } from '../src/shared/browser-task-schema';
 
 const sid = 'session';
 const url = 'http://127.0.0.1:4188/test';
+
+it('accepts batch steps without a task id and rejects out-of-range view sizes', () => {
+  expect(
+    Check(BrowserTaskCommand, {
+      action: 'batch',
+      commands: [{ action: 'open', url }, { action: 'snapshot' }, { action: 'resize', width: 390, height: 844 }],
+    }),
+  ).toBe(true);
+  expect(
+    Check(BrowserTaskCommand, {
+      action: 'batch',
+      tab: 'task-1',
+      commands: [{ action: 'click', ref: 'page:1' }],
+    }),
+  ).toBe(true);
+  expect(Check(BrowserTaskCommand, { action: 'resize', tab: 'task-1', width: 100, height: 844 })).toBe(false);
+});
 
 interface ScreenshotImage {
   getSize(): { width: number; height: number };
@@ -158,6 +177,34 @@ it('limits approval to explicit localhost development origins', async () => {
     await expect(tasks.run(sid, 'open', { action: 'open', url: address })).rejects.toThrow('local development URL');
   }
   await expect(tasks.run('other', 'open', { action: 'open', url })).rejects.toThrow('owning local session');
+});
+
+it('explains that tab is the task id, not a page tabId', async () => {
+  const first = await active();
+  await expect(first.tasks.run(sid, 'wrong-id', { action: 'screenshot', tab: first.tabId })).rejects.toThrow(
+    /does not match the active browser task.*not a page tabId/,
+  );
+  await expect(
+    first.tasks.run(sid, 'wrong-page', { action: 'snapshot', tab: first.taskId, tabId: 'missing-page' }),
+  ).rejects.toThrow(/Unknown page tabId/);
+});
+
+it('stores a requested viewport and resets it for the pane button', async () => {
+  const first = await active({ viewport: { width: 390, height: 844 } });
+  const reply = await first.tasks.run(sid, 'resize', {
+    action: 'resize',
+    tab: first.taskId,
+    width: 390,
+    height: 844,
+  });
+  expect(reply).toMatchObject({
+    tab: first.taskId,
+    viewport: { width: 390, height: 844 },
+    message: expect.stringContaining('390x844'),
+  });
+  expect(first.tasks.view(sid)?.viewport).toEqual({ width: 390, height: 844 });
+  first.tasks.resetView(sid, first.taskId);
+  expect(first.tasks.view(sid)?.viewport).toBeUndefined();
 });
 
 it('needs approval, freezes while the human owns the same page and invalidates old references', async () => {

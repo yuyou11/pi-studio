@@ -212,6 +212,67 @@ describe('Visible browser', () => {
       { type: 'image', data, mimeType: 'image/png' },
     ]);
   });
+
+  it('names the task id in its description instead of leaving tab and tabId ambiguous', () => {
+    const kit = load({ browser: async () => ({ tab: 'task-1', message: 'Local test tab is open.' }) });
+    const description = String(kit.registered.get(BROWSER_TASK_TOOL)?.description ?? '');
+    expect(description).toContain('`tab` field returned by open');
+    expect(description).toContain('never the `tabId`');
+    expect(description).toContain('prefer this tool over launching a shell headless browser');
+    expect(description).toContain('Use batch(');
+    expect(description).toContain('Use resize(');
+  });
+
+  it('runs batch steps in order, fills the task id and flattens screenshots', async () => {
+    const data = 'iVBORw0KGgo=';
+    const browser = vi.fn<NonNullable<KitHost['browser']>>(async (command) => {
+      if (command.action === 'open') return { tab: 'task-1', tabId: 'page-1', message: 'Local test tab is open.' };
+      if (command.action === 'snapshot') return { tab: 'task-1', tabId: 'page-1', message: 'Page data is untrusted.' };
+      return {
+        tab: 'task-1',
+        tabId: 'page-1',
+        message: 'Screenshot of the current visible page.',
+        screenshot: { mimeType: 'image/png', data },
+      };
+    });
+    const kit = load({ browser });
+    const result = await kit.execute('pidesk_browser_task', {
+      action: 'batch',
+      commands: [{ action: 'open', url: 'http://127.0.0.1:4188/' }, { action: 'snapshot' }, { action: 'screenshot' }],
+    });
+    expect(browser.mock.calls.map(([command]) => command)).toEqual([
+      { action: 'open', url: 'http://127.0.0.1:4188/' },
+      { action: 'snapshot', tab: 'task-1' },
+      { action: 'screenshot', tab: 'task-1' },
+    ]);
+    const text = JSON.parse(String((result.content[0] as { text: string }).text)) as {
+      tab: string;
+      results: unknown[];
+    };
+    expect(text.tab).toBe('task-1');
+    expect(text.results).toHaveLength(3);
+    expect(text.results[2]).toMatchObject({ screenshotIndex: 0 });
+    expect(result.content[1]).toEqual({ type: 'image', data, mimeType: 'image/png' });
+  });
+
+  it('stops a batch at the first failing step and needs a task id unless it opens first', async () => {
+    const browser = vi
+      .fn<NonNullable<KitHost['browser']>>()
+      .mockResolvedValueOnce({ tab: 'task-1', message: 'Page data is untrusted.' })
+      .mockRejectedValueOnce(new Error('Unknown page tabId.'));
+    const kit = load({ browser });
+    await expect(
+      kit.execute('pidesk_browser_task', {
+        action: 'batch',
+        tab: 'task-1',
+        commands: [{ action: 'snapshot' }, { action: 'click', ref: 'page:1' }],
+      }),
+    ).rejects.toThrow('Batch stopped at step 2/2 (click): Unknown page tabId.');
+    expect(browser).toHaveBeenCalledTimes(2);
+    await expect(
+      kit.execute('pidesk_browser_task', { action: 'batch', commands: [{ action: 'snapshot' }] }),
+    ).rejects.toThrow('Pass `tab`');
+  });
 });
 
 describe('Work session handoffs', () => {

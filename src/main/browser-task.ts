@@ -15,10 +15,13 @@ import {
   type BrowserTaskSecondaryAction,
   type BrowserTaskTabInfo,
   type BrowserTaskView,
+  type BrowserTaskViewport,
   type BrowserTaskWebTool,
 } from '@shared/browser-task';
 
 const TIMEOUT = 15_000;
+const VIEWPORT_WAIT_MS = 3_000;
+const VIEWPORT_POLL_MS = 30;
 const WORLD = 1001;
 const DRAG_STEPS = 6;
 const DRAG_STEP_MS = 10;
@@ -640,6 +643,7 @@ interface Task {
   origin: string;
   phase: 'approval' | 'opening' | 'active' | 'paused';
   instructions?: string;
+  viewport?: BrowserTaskViewport;
   tabs: Map<string, Tab>;
   activeTabId: string | null;
   visible: boolean;
@@ -687,6 +691,7 @@ export class BrowserTasks {
       url: active?.url ?? task.origin,
       phase: task.phase,
       ...(task.instructions ? { instructions: task.instructions } : {}),
+      ...(task.viewport ? { viewport: task.viewport } : {}),
       tabs: this.tabInfos(task),
       activeTabId: task.activeTabId,
     };
@@ -700,7 +705,10 @@ export class BrowserTasks {
   private selectedTab(task: Task, tabId?: string, privateMode?: boolean): Tab {
     if (tabId) {
       const tab = task.tabs.get(tabId);
-      if (!tab) throw new Error('Unknown browser tab ID.');
+      if (!tab)
+        throw new Error(
+          'Unknown page tabId. Call listTabs for the page tab ids; the task id returned by open belongs in `tab`.',
+        );
       if (privateMode !== undefined && tab.privateMode !== privateMode)
         throw new Error('That browser tab does not match privateMode.');
       return tab;
@@ -906,6 +914,8 @@ export class BrowserTasks {
 
   async run(sid: string, id: string, cmd: BrowserTaskCommand): Promise<BrowserTaskReply> {
     if (!Check(BrowserTaskCommand, cmd)) throw new Error('Invalid browser task command.');
+    if (cmd.action === 'batch')
+      throw new Error('Batch commands are expanded by the browser tool before they reach the browser host.');
     if (sid !== this.selectedSession || !this.windowVisible()) throw new Error('Open the owning local session first.');
 
     const existing = this.tasks.get(sid);
@@ -998,7 +1008,10 @@ export class BrowserTasks {
 
     const task = existing;
     if (!task) throw new Error('Browser task is no longer available.');
-    if (cmd.action !== 'open' && task.id !== cmd.tab) throw new Error('Browser task is no longer available.');
+    if (cmd.action !== 'open' && task.id !== cmd.tab)
+      throw new Error(
+        'This `tab` value does not match the active browser task. Use the `tab` field returned by open (the task id), not a page tabId; opening another origin creates a new task.',
+      );
 
     if (cmd.action === 'close') {
       this.drop(task);
@@ -1419,6 +1432,25 @@ export class BrowserTasks {
           await delay(DIALOG_SETTLE_MS);
           return reply('Went forward in browser history.');
         }
+        case 'resize': {
+          const viewport: BrowserTaskViewport = { width: cmd.width, height: cmd.height };
+          task.viewport = viewport;
+          this.changed();
+          const started = Date.now();
+          while (Date.now() - started < VIEWPORT_WAIT_MS) {
+            const current = (await runStep({ action: 'viewport' })) as { width?: unknown; height?: unknown };
+            if (
+              Math.round(Number(current?.width)) === viewport.width &&
+              Math.round(Number(current?.height)) === viewport.height
+            )
+              return reply(
+                `View size set to ${viewport.width}x${viewport.height}; the right-hand preview scales it to fit.`,
+                { viewport },
+              );
+            await delay(VIEWPORT_POLL_MS);
+          }
+          throw new Error('The browser view did not resize in time. Try again.');
+        }
         case 'listWebTools': {
           const result = await this.refreshWebTools(tab);
           return reply(
@@ -1487,6 +1519,15 @@ export class BrowserTasks {
   visible(sid: string, id: string, visible: boolean) {
     const task = this.tasks.get(sid);
     if (task?.id === id) task.visible = visible && this.selectedSession === sid;
+  }
+
+  /** The pane's "Reset view" button: return the page to the pane's own size. */
+  resetView(sid: string, id: string) {
+    const task = this.tasks.get(sid);
+    if (!task || task.id !== id || sid !== this.selectedSession) return;
+    if (!task.viewport) return;
+    task.viewport = undefined;
+    this.changed();
   }
 
   opening(partition: string, address: string) {
